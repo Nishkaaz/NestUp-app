@@ -1,17 +1,21 @@
-from fastapi import FastAPI, Depends, File, UploadFile
+from fastapi import FastAPI, Depends, File, UploadFile, Request, Response, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, RedirectResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy.orm import Session
 from pydantic import BaseModel
 from database import engine, SessionLocal
 from models import (Base, Ticket, Technician, Notification, Student, AttendanceRecord,
                     Organization, Property, Warden, Staff, TaskTemplate, TaskInstance,
-                    TaskSubitem, TaskPhoto, StaffAttendance, BuildingSettings, EscalationLog)
+                    TaskSubitem, TaskPhoto, StaffAttendance, BuildingSettings, EscalationLog,
+                    AppUser, AuthSession)
 from llm_extractor import extract_complaint_details, analyze_feedback
 from notifications import send_notification
 from datetime import datetime, date, timedelta
+import hashlib
 import os
 import json
+import secrets
 import uuid
 
 Base.metadata.create_all(bind=engine)
@@ -687,9 +691,87 @@ def start_task_engine():
     scheduler.start()
 
 
+# ================= PHASE 3: UNIFIED LOGIN & SESSIONS =================
+# (helpers defined before the endpoints below — FastAPI evaluates Depends()
+# defaults at function definition time, so these must precede their callers)
+SESSION_COOKIE = "session_token"
+SESSION_TTL_HOURS = 12
+
+
+def hash_pin(pin: str) -> str:
+    return hashlib.sha256(pin.encode()).hexdigest()
+
+
+def get_session_user(request: Request, db: Session) -> AppUser | None:
+    token = request.cookies.get(SESSION_COOKIE)
+    if not token:
+        return None
+    sess = db.query(AuthSession).filter(AuthSession.token == token).first()
+    if not sess or sess.expires_at < datetime.utcnow():
+        return None
+    return db.query(AppUser).filter(AppUser.id == sess.user_id, AppUser.active == "active").first()
+
+
+def require_user(request: Request, db: Session = Depends(get_db)) -> AppUser:
+    user = get_session_user(request, db)
+    if not user:
+        raise HTTPException(status_code=401, detail="Not logged in")
+    return user
+
+
+def user_roles(user: AppUser, db: Session) -> set:
+    """Roles from the user record, expanded by the linked staff record's duties."""
+    roles = {r.strip() for r in (user.roles or "").split(",") if r.strip()}
+    if user.staff_id:
+        staff = db.query(Staff).filter(Staff.id == user.staff_id).first()
+        if staff:
+            roles.add("staff")
+            for d in (staff.duties or "").split(","):
+                d = d.strip()
+                if d in ("warden", "management", "technician"):
+                    roles.add(d)
+    return roles
+
+
+def compute_modules(user: AppUser, db: Session) -> list:
+    roles = user_roles(user, db)
+    if "admin" in roles:
+        return ["my-complaints", "my-attendance", "ticket-inbox", "my-tasks",
+                "roll-call", "late-arrivals", "records", "exceptions", "admin"]
+    modules = []
+    if "student" in roles:
+        modules += ["my-complaints", "my-attendance"]
+    if "technician" in roles:
+        modules += ["ticket-inbox"]
+    if "staff" in roles:
+        modules += ["my-tasks"]
+    if "warden" in roles:
+        modules += ["roll-call", "late-arrivals", "records"]
+    if "management" in roles:
+        modules += ["exceptions"]
+    return modules
+
+
+def require_modules(*module_keys):
+    def dep(request: Request, db: Session = Depends(get_db)) -> AppUser:
+        user = get_session_user(request, db)
+        if not user:
+            raise HTTPException(status_code=401, detail="Not logged in")
+        allowed = compute_modules(user, db)
+        if not any(k in allowed for k in module_keys):
+            raise HTTPException(status_code=403, detail="You don't have access to this module")
+        return user
+    return dep
+
+
+def can_act_for_staff(user: AppUser, staff_id: int, db: Session) -> bool:
+    roles = user_roles(user, db)
+    return user.staff_id == staff_id or "management" in roles or "admin" in roles
+
+
 # ---- Staff ----
 @app.post("/staff")
-def create_staff(staff: StaffCreate, db: Session = Depends(get_db)):
+def create_staff(staff: StaffCreate, db: Session = Depends(get_db), user: AppUser = Depends(require_modules("admin"))):
     db_staff = Staff(**staff.dict())
     db.add(db_staff)
     db.commit()
@@ -697,7 +779,7 @@ def create_staff(staff: StaffCreate, db: Session = Depends(get_db)):
     return db_staff
 
 @app.get("/staff")
-def list_staff(property_id: int | None = None, organization_id: int | None = None, db: Session = Depends(get_db)):
+def list_staff(property_id: int | None = None, organization_id: int | None = None, db: Session = Depends(get_db), user: AppUser = Depends(require_modules("exceptions", "admin"))):
     query = db.query(Staff)
     if property_id is not None:
         query = query.filter(Staff.property_id == property_id)
@@ -706,13 +788,18 @@ def list_staff(property_id: int | None = None, organization_id: int | None = Non
     return query.all()
 
 @app.get("/staff/{staff_id}")
-def get_staff(staff_id: int, db: Session = Depends(get_db)):
-    return db.query(Staff).filter(Staff.id == staff_id).first()
+def get_staff(staff_id: int, db: Session = Depends(get_db), user: AppUser = Depends(require_user)):
+    staff = db.query(Staff).filter(Staff.id == staff_id).first()
+    if not staff:
+        return staff
+    if not can_act_for_staff(user, staff_id, db):
+        raise HTTPException(status_code=403, detail="Forbidden")
+    return staff
 
 
 # ---- Task templates ----
 @app.post("/task-templates")
-def create_task_template(template: TaskTemplateCreate, db: Session = Depends(get_db)):
+def create_task_template(template: TaskTemplateCreate, db: Session = Depends(get_db), user: AppUser = Depends(require_modules("exceptions", "admin"))):
     data = template.dict()
     data["subitem_labels"] = json.dumps(data["subitem_labels"])
     db_template = TaskTemplate(**data)
@@ -722,7 +809,7 @@ def create_task_template(template: TaskTemplateCreate, db: Session = Depends(get
     return db_template
 
 @app.get("/task-templates")
-def list_task_templates(property_id: int | None = None, organization_id: int | None = None, db: Session = Depends(get_db)):
+def list_task_templates(property_id: int | None = None, organization_id: int | None = None, db: Session = Depends(get_db), user: AppUser = Depends(require_modules("exceptions", "admin"))):
     query = db.query(TaskTemplate)
     if property_id is not None:
         query = query.filter(TaskTemplate.property_id == property_id)
@@ -731,7 +818,7 @@ def list_task_templates(property_id: int | None = None, organization_id: int | N
     return query.all()
 
 @app.post("/task-templates/{template_id}/pause")
-def pause_task_template(template_id: int, db: Session = Depends(get_db)):
+def pause_task_template(template_id: int, db: Session = Depends(get_db), user: AppUser = Depends(require_modules("exceptions", "admin"))):
     template = db.query(TaskTemplate).filter(TaskTemplate.id == template_id).first()
     if not template:
         return {"message": "Template not found"}
@@ -741,7 +828,7 @@ def pause_task_template(template_id: int, db: Session = Depends(get_db)):
     return template
 
 @app.post("/task-templates/generate")
-def manual_generate(target_date: str | None = None, db: Session = Depends(get_db)):
+def manual_generate(target_date: str | None = None, db: Session = Depends(get_db), user: AppUser = Depends(require_modules("exceptions", "admin"))):
     target = date.fromisoformat(target_date) if target_date else date.today()
     created = generate_instances_for_date(target, db)
     return {"message": f"Generated {created} task instances for {target.isoformat()}"}
@@ -765,17 +852,21 @@ def instance_to_dict(instance, db: Session) -> dict:
     return row
 
 @app.get("/staff/{staff_id}/tasks")
-def get_staff_tasks(staff_id: int, date: str, db: Session = Depends(get_db)):
+def get_staff_tasks(staff_id: int, date: str, db: Session = Depends(get_db), user: AppUser = Depends(require_user)):
+    if not can_act_for_staff(user, staff_id, db):
+        raise HTTPException(status_code=403, detail="Forbidden")
     instances = db.query(TaskInstance).filter(
         TaskInstance.staff_id == staff_id, TaskInstance.date == date
     ).order_by(TaskInstance.schedule_time).all()
     return [instance_to_dict(i, db) for i in instances]
 
 @app.post("/task-instances/{instance_id}/start")
-def start_task(instance_id: int, db: Session = Depends(get_db)):
+def start_task(instance_id: int, db: Session = Depends(get_db), user: AppUser = Depends(require_user)):
     instance = db.query(TaskInstance).filter(TaskInstance.id == instance_id).first()
     if not instance:
         return {"message": "Task not found"}
+    if not can_act_for_staff(user, instance.staff_id, db):
+        raise HTTPException(status_code=403, detail="Forbidden")
     instance.status = "IN_PROGRESS"
     instance.started_at = datetime.utcnow()
     db.commit()
@@ -783,10 +874,12 @@ def start_task(instance_id: int, db: Session = Depends(get_db)):
     return instance
 
 @app.post("/task-instances/{instance_id}/complete")
-def complete_task(instance_id: int, db: Session = Depends(get_db)):
+def complete_task(instance_id: int, db: Session = Depends(get_db), user: AppUser = Depends(require_user)):
     instance = db.query(TaskInstance).filter(TaskInstance.id == instance_id).first()
     if not instance:
         return {"message": "Task not found"}
+    if not can_act_for_staff(user, instance.staff_id, db):
+        raise HTTPException(status_code=403, detail="Forbidden")
     template = db.query(TaskTemplate).filter(TaskTemplate.id == instance.template_id).first()
     if template and template.photo_required == "yes":
         photo_count = db.query(TaskPhoto).filter(TaskPhoto.instance_id == instance_id).count()
@@ -805,10 +898,12 @@ def complete_task(instance_id: int, db: Session = Depends(get_db)):
     return instance
 
 @app.post("/task-instances/{instance_id}/cant-do")
-def cant_do_task(instance_id: int, data: CantDoInput, db: Session = Depends(get_db)):
+def cant_do_task(instance_id: int, data: CantDoInput, db: Session = Depends(get_db), user: AppUser = Depends(require_user)):
     instance = db.query(TaskInstance).filter(TaskInstance.id == instance_id).first()
     if not instance:
         return {"message": "Task not found"}
+    if not can_act_for_staff(user, instance.staff_id, db):
+        raise HTTPException(status_code=403, detail="Forbidden")
     instance.status = "CANT_DO"
     instance.cant_do_reason = data.reason
     instance.completed_at = datetime.utcnow()
@@ -829,8 +924,11 @@ async def upload_photo(
     instance_id: int | None = None,
     subitem_id: int | None = None,
     kind: str = "task",
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    user: AppUser = Depends(require_user)
 ):
+    if not can_act_for_staff(user, staff_id, db):
+        raise HTTPException(status_code=403, detail="Forbidden")
     ext = os.path.splitext(file.filename or "")[1] or ".jpg"
     filename = f"{uuid.uuid4().hex}{ext}"
     with open(os.path.join(UPLOAD_DIR, filename), "wb") as f:
@@ -852,7 +950,9 @@ async def upload_photo(
 
 # ---- Selfie punch-in (staff attendance) ----
 @app.post("/staff/{staff_id}/punch-in")
-async def punch_in(staff_id: int, file: UploadFile = File(...), db: Session = Depends(get_db)):
+async def punch_in(staff_id: int, file: UploadFile = File(...), db: Session = Depends(get_db), user: AppUser = Depends(require_user)):
+    if not can_act_for_staff(user, staff_id, db):
+        raise HTTPException(status_code=403, detail="Forbidden")
     ext = os.path.splitext(file.filename or "")[1] or ".jpg"
     filename = f"punch_{uuid.uuid4().hex}{ext}"
     with open(os.path.join(UPLOAD_DIR, filename), "wb") as f:
@@ -867,7 +967,9 @@ async def punch_in(staff_id: int, file: UploadFile = File(...), db: Session = De
     return record
 
 @app.get("/staff/{staff_id}/punch-in")
-def get_punch_in(staff_id: int, date: str, db: Session = Depends(get_db)):
+def get_punch_in(staff_id: int, date: str, db: Session = Depends(get_db), user: AppUser = Depends(require_user)):
+    if not can_act_for_staff(user, staff_id, db):
+        raise HTTPException(status_code=403, detail="Forbidden")
     record = db.query(StaffAttendance).filter(
         StaffAttendance.staff_id == staff_id, StaffAttendance.date == date
     ).first()
@@ -903,14 +1005,14 @@ class TaskTemplateUpdate(BaseModel):
 
 
 @app.post("/escalations/check")
-def manual_escalation_check(db: Session = Depends(get_db)):
+def manual_escalation_check(db: Session = Depends(get_db), user: AppUser = Depends(require_modules("exceptions", "admin"))):
     """Run the escalation checker on demand (scheduler also runs it every 30s)."""
     fired = check_escalations(db)
     return {"message": f"Escalation check complete, {fired} notification(s) sent"}
 
 
 @app.get("/escalations")
-def list_escalations(property_id: int | None = None, date: str | None = None, db: Session = Depends(get_db)):
+def list_escalations(property_id: int | None = None, date: str | None = None, db: Session = Depends(get_db), user: AppUser = Depends(require_modules("exceptions", "admin"))):
     query = db.query(EscalationLog).join(TaskInstance, EscalationLog.instance_id == TaskInstance.id)
     if property_id is not None:
         query = query.filter(TaskInstance.property_id == property_id)
@@ -928,12 +1030,12 @@ def list_escalations(property_id: int | None = None, date: str | None = None, db
 
 
 @app.get("/buildings/{property_id}/escalation-settings")
-def get_escalation_settings(property_id: int, db: Session = Depends(get_db)):
+def get_escalation_settings(property_id: int, db: Session = Depends(get_db), user: AppUser = Depends(require_modules("exceptions", "admin"))):
     return get_building_settings(db, property_id)
 
 
 @app.put("/buildings/{property_id}/escalation-settings")
-def update_escalation_settings(property_id: int, data: EscalationSettingsInput, db: Session = Depends(get_db)):
+def update_escalation_settings(property_id: int, data: EscalationSettingsInput, db: Session = Depends(get_db), user: AppUser = Depends(require_modules("exceptions", "admin"))):
     settings = get_building_settings(db, property_id)
     settings.warden_enabled = "yes" if data.warden_enabled == "yes" else "no"
     settings.reminder_minutes = data.reminder_minutes
@@ -945,7 +1047,7 @@ def update_escalation_settings(property_id: int, data: EscalationSettingsInput, 
 
 
 @app.get("/task-instances")
-def list_task_instances(date: str, property_id: int | None = None, db: Session = Depends(get_db)):
+def list_task_instances(date: str, property_id: int | None = None, db: Session = Depends(get_db), user: AppUser = Depends(require_modules("exceptions", "admin"))):
     query = db.query(TaskInstance).filter(TaskInstance.date == date)
     if property_id is not None:
         query = query.filter(TaskInstance.property_id == property_id)
@@ -961,7 +1063,7 @@ def list_task_instances(date: str, property_id: int | None = None, db: Session =
 
 
 @app.post("/task-instances/{instance_id}/reassign")
-def reassign_task(instance_id: int, data: ReassignInput, db: Session = Depends(get_db)):
+def reassign_task(instance_id: int, data: ReassignInput, db: Session = Depends(get_db), user: AppUser = Depends(require_modules("exceptions", "admin"))):
     instance = db.query(TaskInstance).filter(TaskInstance.id == instance_id).first()
     if not instance:
         return {"message": "Task not found"}
@@ -981,7 +1083,7 @@ def reassign_task(instance_id: int, data: ReassignInput, db: Session = Depends(g
 
 
 @app.patch("/task-templates/{template_id}")
-def update_task_template(template_id: int, update: TaskTemplateUpdate, scope: str = "future", db: Session = Depends(get_db)):
+def update_task_template(template_id: int, update: TaskTemplateUpdate, scope: str = "future", db: Session = Depends(get_db), user: AppUser = Depends(require_modules("exceptions", "admin"))):
     """scope=future edits the template (all future occurrences); scope=today edits only today's pending instances."""
     template = db.query(TaskTemplate).filter(TaskTemplate.id == template_id).first()
     if not template:
@@ -1009,7 +1111,7 @@ def update_task_template(template_id: int, update: TaskTemplateUpdate, scope: st
 
 
 @app.get("/management/overview")
-def management_overview(property_id: int, date: str, db: Session = Depends(get_db)):
+def management_overview(property_id: int, date: str, db: Session = Depends(get_db), user: AppUser = Depends(require_modules("exceptions", "admin"))):
     """Exceptions-only view: overdue tasks, can't-do reports, absent staff + daily summary."""
     instances = db.query(TaskInstance).filter(
         TaskInstance.property_id == property_id, TaskInstance.date == date
@@ -1055,3 +1157,92 @@ def management_overview(property_id: int, date: str, db: Session = Depends(get_d
         "summary": {"done": done, "late": late, "unresolved": unresolved, "total": len(instances)},
         "overdue": overdue, "cant_do": cant_do, "absent": absent,
     }
+
+
+def row_to_dict(row):
+    if row is None:
+        return None
+    return {c.name: (v.isoformat() if isinstance(v, datetime) else v) for c in row.__table__.columns for v in [getattr(row, c.name)]}
+
+
+def me_payload(user: AppUser, db: Session) -> dict:
+    org = db.query(Organization).filter(Organization.id == user.organization_id).first() if user.organization_id else None
+    prop = db.query(Property).filter(Property.id == user.property_id).first() if user.property_id else None
+    return {
+        "user": {"id": user.id, "username": user.username, "name": user.name,
+                 "roles": sorted(user_roles(user, db))},
+        "modules": compute_modules(user, db),
+        "student": row_to_dict(db.query(Student).filter(Student.id == user.student_id).first()) if user.student_id else None,
+        "technician": row_to_dict(db.query(Technician).filter(Technician.id == user.technician_id).first()) if user.technician_id else None,
+        "warden": row_to_dict(db.query(Warden).filter(Warden.id == user.warden_id).first()) if user.warden_id else None,
+        "staff": row_to_dict(db.query(Staff).filter(Staff.id == user.staff_id).first()) if user.staff_id else None,
+        "organization": {"id": org.id, "name": org.name} if org else None,
+        "property": {"id": prop.id, "name": prop.name} if prop else None,
+    }
+
+
+class LoginInput(BaseModel):
+    username: str
+    pin: str
+
+
+@app.post("/auth/login")
+def login(data: LoginInput, response: Response, db: Session = Depends(get_db)):
+    user = db.query(AppUser).filter(AppUser.username == data.username.strip().lower()).first()
+    if not user or user.pin_hash != hash_pin(data.pin) or user.active != "active":
+        raise HTTPException(status_code=401, detail="Wrong username or PIN")
+    token = secrets.token_hex(24)
+    db.add(AuthSession(token=token, user_id=user.id,
+                       expires_at=datetime.utcnow() + timedelta(hours=SESSION_TTL_HOURS)))
+    db.commit()
+    response.set_cookie(SESSION_COOKIE, token, httponly=True, samesite="lax",
+                        max_age=SESSION_TTL_HOURS * 3600)
+    return me_payload(user, db)
+
+
+@app.post("/auth/logout")
+def logout(request: Request, response: Response, db: Session = Depends(get_db)):
+    token = request.cookies.get(SESSION_COOKIE)
+    if token:
+        db.query(AuthSession).filter(AuthSession.token == token).delete()
+        db.commit()
+    response.delete_cookie(SESSION_COOKIE)
+    return {"message": "Logged out"}
+
+
+@app.get("/auth/me")
+def auth_me(user: AppUser = Depends(require_user), db: Session = Depends(get_db)):
+    return me_payload(user, db)
+
+
+# ---- page routes: the unified app serves every module view ----
+@app.get("/")
+def page_index():
+    return FileResponse("index.html")
+
+
+@app.get("/app/dashboard")
+def page_dashboard(request: Request, db: Session = Depends(get_db)):
+    if not get_session_user(request, db):
+        return RedirectResponse("/")
+    return FileResponse("dashboard.html")
+
+
+@app.get("/app/staff")
+def page_staff(request: Request, db: Session = Depends(get_db)):
+    user = get_session_user(request, db)
+    if not user:
+        return RedirectResponse("/")
+    if "my-tasks" not in compute_modules(user, db):
+        return PlainTextResponse("403 — you don't have access to this module", status_code=403)
+    return FileResponse("staff.html")
+
+
+@app.get("/app/management")
+def page_management(request: Request, db: Session = Depends(get_db)):
+    user = get_session_user(request, db)
+    if not user:
+        return RedirectResponse("/")
+    if "exceptions" not in compute_modules(user, db):
+        return PlainTextResponse("403 — you don't have access to this module", status_code=403)
+    return FileResponse("management.html")

@@ -33,14 +33,6 @@
         border-radius:10px; font-family:'Inter',sans-serif; font-size:14px; padding:10px 12px; }
   label{ font-size:12px; color:var(--text-dim); font-weight:600; display:block; margin-bottom:5px; }
 
-  /* login */
-  #loginView{ max-width:420px; margin:12vh auto; display:flex; flex-direction:column; gap:16px; }
-  .gate-eyebrow{ color:var(--accent); font-size:13px; letter-spacing:2px; text-transform:uppercase; font-weight:600; }
-  .gate-title{ font-size:32px; margin:0; }
-  .gate-sub{ color:var(--text-dim); margin:0; }
-  #loginView select{ width:100%; min-height:48px; }
-  .step-label{ font-size:13px; color:var(--text-dim); font-weight:600; margin-bottom:-8px; }
-
   /* header */
   #mainView{ display:none; }
   .hdr{ display:flex; align-items:center; gap:14px; padding:20px 0 14px; border-bottom:1px solid var(--line); flex-wrap:wrap; }
@@ -102,22 +94,6 @@
 </head>
 <body>
 <div class="app">
-
-  <!-- LOGIN -->
-  <div id="loginView">
-    <div>
-      <div class="gate-eyebrow">Management Portal</div>
-      <h1 class="gate-title">Exceptions &amp; Tasks</h1>
-      <p class="gate-sub">Sign in to see overdue work across your buildings.</p>
-    </div>
-    <div class="step-label">Organization</div>
-    <select id="orgSelect"></select>
-    <div class="step-label">Building</div>
-    <select id="propSelect" disabled></select>
-    <div class="step-label">Your name (management)</div>
-    <select id="staffSelect" disabled></select>
-    <button class="btn btn-primary" id="loginBtn">Sign in</button>
-  </div>
 
   <!-- MAIN -->
   <div id="mainView">
@@ -232,7 +208,7 @@
 <div class="toast-wrap" id="toastWrap"></div>
 
 <script>
-const API = "http://127.0.0.1:8080";
+const API = "";  // same origin — the unified app serves this page
 let user = null, propertyId = null, propertyName = "";
 let refreshTimer = null;
 let allStaff = [];
@@ -243,34 +219,15 @@ const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt
 function toast(msg, isErr){ const el=document.createElement("div"); el.className="toast"+(isErr?" err":""); el.textContent=msg; document.getElementById("toastWrap").appendChild(el); setTimeout(()=>el.remove(),3200); }
 async function api(path, opts){ const res=await fetch(API+path,opts); const data=await res.json().catch(()=>({})); if(!res.ok) throw new Error(data.detail||res.statusText); return data; }
 
-/* ---------- login ---------- */
-const orgSelect=document.getElementById("orgSelect"), propSelect=document.getElementById("propSelect"), staffSelect=document.getElementById("staffSelect");
-function fillSelect(sel, items, labelFn){ sel.innerHTML=""; for(const it of items){ const o=document.createElement("option"); o.value=it.id; o.textContent=labelFn(it); sel.appendChild(o);} sel.disabled=items.length===0; }
-async function loadOrgs(){ const orgs=await api("/organizations"); fillSelect(orgSelect,orgs,o=>o.name); await loadProps(); }
-async function loadProps(){ const id=orgSelect.value; if(!id){fillSelect(propSelect,[],x=>x);fillSelect(staffSelect,[],x=>x);return;} const props=await api(`/organizations/${id}/properties`); fillSelect(propSelect,props,p=>p.name); await loadMgmt(); }
-async function loadMgmt(){
-  const pid=propSelect.value; if(!pid){fillSelect(staffSelect,[],x=>x);return;}
-  const people=(await api(`/staff?property_id=${pid}`)).filter(s=>s.active==="active" && (s.duties||"").split(",").map(x=>x.trim()).includes("management"));
-  fillSelect(staffSelect,people,s=>s.name);
-}
-orgSelect.addEventListener("change",loadProps);
-propSelect.addEventListener("change",loadMgmt);
-document.getElementById("loginBtn").addEventListener("click", async ()=>{
-  const id=staffSelect.value; if(!id) return;
-  user=await api(`/staff/${id}`);
-  propertyId=parseInt(propSelect.value);
-  propertyName=propSelect.options[propSelect.selectedIndex].textContent;
-  localStorage.setItem("mgmtPortalUser",JSON.stringify({staffId:user.id, propertyId, propertyName}));
-  enterMain();
-});
-document.getElementById("switchBtn").addEventListener("click",()=>{
-  localStorage.removeItem("mgmtPortalUser"); user=null; clearInterval(refreshTimer);
-  document.getElementById("mainView").style.display="none"; document.getElementById("loginView").style.display="flex";
+/* ---------- session (unified login) ---------- */
+document.getElementById("switchBtn").textContent = "⎋ Log out";
+document.getElementById("switchBtn").addEventListener("click", async ()=>{
+  await api("/auth/logout",{method:"POST"}).catch(()=>{});
+  location.href="/";
 });
 
 /* ---------- main ---------- */
 async function enterMain(){
-  document.getElementById("loginView").style.display="none";
   document.getElementById("mainView").style.display="block";
   document.getElementById("headerName").textContent=user.name;
   document.getElementById("headerBldg").textContent="🏢 "+propertyName;
@@ -517,16 +474,20 @@ async function loadEscalations(){
 
 /* ---------- boot ---------- */
 (async function boot(){
-  const saved=localStorage.getItem("mgmtPortalUser");
-  if(saved){
-    try{
-      const s=JSON.parse(saved);
-      user=await api(`/staff/${s.staffId}`);
-      if(user&&user.id){ propertyId=s.propertyId; propertyName=s.propertyName; enterMain(); return; }
-    }catch(e){}
-    localStorage.removeItem("mgmtPortalUser");
-  }
-  try{ await loadOrgs(); }catch(e){ toast("Could not reach server",true); }
+  try{
+    const me=await api("/auth/me");
+    if(!me.modules.includes("exceptions")){ location.href="/"; return; }
+    user = me.staff
+      ? { id: me.staff.id, name: me.user.name, organization_id: me.organization ? me.organization.id : null }
+      : { id: me.user.id, name: me.user.name, organization_id: me.organization ? me.organization.id : null };
+    if(me.property){ propertyId=me.property.id; propertyName=me.property.name; }
+    else {
+      const props=await api(`/organizations/${user.organization_id}/properties`);
+      if(!props.length){ toast("No buildings configured",true); return; }
+      propertyId=props[0].id; propertyName=props[0].name;
+    }
+    enterMain();
+  }catch(e){ location.href="/"; }
 })();
 </script>
 </body>

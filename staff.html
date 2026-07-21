@@ -36,18 +36,6 @@
   .btn[disabled]{ opacity:.45; pointer-events:none; }
   .btn.small{ min-height:44px; font-size:14px; width:auto; padding:8px 16px; border-radius:10px; }
 
-  .big-select{ width:100%; min-height:60px; background:var(--surface-2); color:var(--text); border:1px solid var(--line);
-               border-radius:14px; font-family:'Inter',sans-serif; font-size:17px; font-weight:600; padding:0 16px; appearance:none;
-               background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='%238b93a7'><path d='M2 5l6 6 6-6'/></svg>");
-               background-repeat:no-repeat; background-position:right 16px center; }
-
-  /* ---------- login gate ---------- */
-  #loginView{ flex:1; display:flex; flex-direction:column; justify-content:center; padding:28px 22px; gap:18px; }
-  .gate-eyebrow{ color: var(--accent); font-size:13px; letter-spacing:2px; text-transform:uppercase; font-weight:600; }
-  .gate-title{ font-size:34px; font-weight:700; margin:0; }
-  .gate-sub{ color:var(--text-dim); font-size:15px; margin:0 0 8px; }
-  .step-label{ font-size:13px; color:var(--text-dim); font-weight:600; margin-bottom:-10px; }
-
   /* ---------- header ---------- */
   #mainView{ display:none; flex:1; flex-direction:column; }
   .hdr{ padding:16px 16px 12px; border-bottom:1px solid var(--line); background:var(--surface); position:sticky; top:0; z-index:10; }
@@ -152,22 +140,6 @@
 <body>
 <div class="app">
 
-  <!-- ============ LOGIN GATE ============ -->
-  <div id="loginView">
-    <div>
-      <div class="gate-eyebrow" id="loginEyebrow"></div>
-      <h1 class="gate-title" id="loginTitle"></h1>
-      <p class="gate-sub" id="loginSub"></p>
-    </div>
-    <div class="step-label" id="lblOrg"></div>
-    <select class="big-select" id="orgSelect"></select>
-    <div class="step-label" id="lblProp"></div>
-    <select class="big-select" id="propSelect" disabled></select>
-    <div class="step-label" id="lblStaff"></div>
-    <select class="big-select" id="staffSelect" disabled></select>
-    <button class="btn btn-primary" id="loginBtn"></button>
-  </div>
-
   <!-- ============ MAIN ============ -->
   <div id="mainView">
     <div class="hdr">
@@ -221,13 +193,11 @@
 <div class="toast-wrap" id="toastWrap"></div>
 
 <script>
-const API = "http://127.0.0.1:8080";
+const API = "";  // same origin — the unified app serves this page
 
 /* ================= i18n ================= */
 const STR = {
   en: {
-    eyebrow: "Staff Portal", loginTitle: "Today's Work", loginSub: "Pick your building and your name to start.",
-    lblOrg: "Organization", lblProp: "Building", lblStaff: "Your name", loginBtn: "Start",
     feedTitle: "Today's Work", punchIn: "Punch In (Selfie)", punched: "Punched in",
     start: "Start", photo: "Photo", done: "Done", cantDo: "Can't Do",
     reasonTitle: "Why can't you do it?", cancel: "Cancel",
@@ -241,8 +211,6 @@ const STR = {
     switchUser: "Switch user", progress: "done",
   },
   hi: {
-    eyebrow: "स्टाफ़ पोर्टल", loginTitle: "आज का काम", loginSub: "शुरू करने के लिए बिल्डिंग और अपना नाम चुनें।",
-    lblOrg: "संगठन", lblProp: "बिल्डिंग", lblStaff: "आपका नाम", loginBtn: "शुरू करें",
     feedTitle: "आज का काम", punchIn: "हाज़िरी लगाएं (सेल्फ़ी)", punched: "हाज़िरी लग गई",
     start: "शुरू", photo: "फ़ोटो", done: "पूरा", cantDo: "नहीं हो पाएगा",
     reasonTitle: "क्यों नहीं हो पाएगा?", cancel: "रद्द करें",
@@ -260,13 +228,6 @@ let lang = localStorage.getItem("staffPortalLang") || "en";
 const t = k => STR[lang][k];
 
 function applyStaticLabels() {
-  document.getElementById("loginEyebrow").textContent = t("eyebrow");
-  document.getElementById("loginTitle").textContent = t("loginTitle");
-  document.getElementById("loginSub").textContent = t("loginSub");
-  document.getElementById("lblOrg").textContent = t("lblOrg");
-  document.getElementById("lblProp").textContent = t("lblProp");
-  document.getElementById("lblStaff").textContent = t("lblStaff");
-  document.getElementById("loginBtn").textContent = t("loginBtn");
   document.getElementById("feedTitle").textContent = t("feedTitle");
   document.getElementById("langBtn").textContent = lang === "en" ? "EN" : "हि";
   document.getElementById("reasonTitle").textContent = t("reasonTitle");
@@ -304,57 +265,11 @@ let staff = null;           // logged-in staff record
 let tasks = [];             // today's feed
 let refreshTimer = null;
 
-/* ================= login gate ================= */
-const orgSelect = document.getElementById("orgSelect");
-const propSelect = document.getElementById("propSelect");
-const staffSelect = document.getElementById("staffSelect");
-
-function fillSelect(sel, items, labelFn) {
-  sel.innerHTML = "";
-  for (const it of items) {
-    const o = document.createElement("option");
-    o.value = it.id;
-    o.textContent = labelFn(it);
-    sel.appendChild(o);
-  }
-  sel.disabled = items.length === 0;
-}
-
-async function loadOrgs() {
-  const orgs = await api("/organizations");
-  fillSelect(orgSelect, orgs, o => o.name);
-  await loadProps();
-}
-async function loadProps() {
-  const orgId = orgSelect.value;
-  if (!orgId) { fillSelect(propSelect, [], x => x); fillSelect(staffSelect, [], x => x); return; }
-  const props = await api(`/organizations/${orgId}/properties`);
-  fillSelect(propSelect, props, p => p.name);
-  await loadStaff();
-}
-async function loadStaff() {
-  const propId = propSelect.value;
-  if (!propId) { fillSelect(staffSelect, [], x => x); return; }
-  const people = (await api(`/staff?property_id=${propId}`)).filter(s => s.active === "active");
-  fillSelect(staffSelect, people, s => s.name);
-}
-
-orgSelect.addEventListener("change", loadProps);
-propSelect.addEventListener("change", loadStaff);
-
-document.getElementById("loginBtn").addEventListener("click", async () => {
-  const id = staffSelect.value;
-  if (!id) return;
-  staff = await api(`/staff/${id}`);
-  localStorage.setItem("staffPortalUser", JSON.stringify(staff));
-  enterMain();
-});
-document.getElementById("switchBtn").addEventListener("click", () => {
-  localStorage.removeItem("staffPortalUser");
-  staff = null;
-  clearInterval(refreshTimer);
-  document.getElementById("mainView").style.display = "none";
-  document.getElementById("loginView").style.display = "flex";
+/* ================= session (unified login) ================= */
+document.getElementById("switchBtn").textContent = "⎋";
+document.getElementById("switchBtn").addEventListener("click", async () => {
+  await api("/auth/logout", { method: "POST" }).catch(() => {});
+  location.href = "/";
 });
 document.getElementById("langBtn").addEventListener("click", () => {
   lang = lang === "en" ? "hi" : "en";
@@ -365,7 +280,6 @@ document.getElementById("langBtn").addEventListener("click", () => {
 
 /* ================= main view ================= */
 async function enterMain() {
-  document.getElementById("loginView").style.display = "none";
   document.getElementById("mainView").style.display = "flex";
   applyStaticLabels();
   renderHeader();
@@ -687,15 +601,14 @@ document.getElementById("refreshBtn").addEventListener("click", loadFeed);
 /* ================= boot ================= */
 (async function boot() {
   applyStaticLabels();
-  const saved = localStorage.getItem("staffPortalUser");
-  if (saved) {
-    try {
-      staff = await api(`/staff/${JSON.parse(saved).id}`);
-      if (staff && staff.id) { enterMain(); return; }
-    } catch (e) { /* fall through to login */ }
-    localStorage.removeItem("staffPortalUser");
+  try {
+    const me = await api("/auth/me");
+    if (!me.staff) { location.href = "/"; return; }
+    staff = me.staff;
+    enterMain();
+  } catch (e) {
+    location.href = "/";
   }
-  try { await loadOrgs(); } catch (e) { toast(t("toastErr"), true); }
 })();
 </script>
 </body>

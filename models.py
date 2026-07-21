@@ -185,3 +185,30 @@ class EscalationLog(Base):
     recipient = Column(String, nullable=False)
     message = Column(String, nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow)
+
+
+# ================= PHASE 3: UNIFIED LOGIN =================
+
+class AppUser(Base):
+    __tablename__ = "app_users"
+    id = Column(Integer, primary_key=True, index=True)
+    username = Column(String, nullable=False, unique=True)
+    pin_hash = Column(String, nullable=False)
+    name = Column(String, nullable=False)
+    roles = Column(String, default="")  # comma-separated: student,staff,technician,warden,management,admin
+    student_id = Column(Integer, nullable=True)
+    technician_id = Column(Integer, nullable=True)
+    warden_id = Column(Integer, nullable=True)
+    staff_id = Column(Integer, nullable=True)
+    property_id = Column(Integer, nullable=True)
+    organization_id = Column(Integer, nullable=True)
+    active = Column(String, default="active")
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class AuthSession(Base):
+    __tablename__ = "auth_sessions"
+    token = Column(String, primary_key=True)
+    user_id = Column(Integer, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    expires_at = Column(DateTime, nullable=False)

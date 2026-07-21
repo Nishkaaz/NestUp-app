@@ -146,12 +146,36 @@ Escalation timers, per-building warden on/off switch (default OFF), urgent paral
 - [ ] Warden switch OFF means warden receives zero alerts
 - [ ] Urgent template alerts management + admin simultaneously
 
-### Phase 3 — Admin Tabs + Reports
-Staff CRUD, template CRUD from UI, escalation settings UI, proof wall, attendance records, performance report with CSV/Excel export, Hindi toggle polish.
+### Phase 3 — Unified Login & Role-Based UI
+Replace the scattered portal files and name-picker dropdowns with ONE app: a single login page where every person (student, staff, warden, management, admin) logs in with a username + PIN/password. Server-side sessions. After login, the person lands on a home dashboard showing ONLY their modules:
+- Student → my complaints, my attendance
+- Chef → meal task cards
+- Housekeeping → checklist tasks
+- Technician → ticket inbox + task cards
+- Warden → roll call, late arrivals + her own task cards if she also has staff duties
+- Management → exceptions dashboard
+- Admin → everything
+A person with multiple duties (chef + warden) sees all her modules merged on one home screen. The server enforces access — a student session cannot fetch staff tasks even by guessing URLs. Keep the existing portal pages as the module views, but route to them through the unified login and hide modules the person doesn't have. Remove all name-picker dropdown logins.
+**Acceptance checks:**
+- [ ] One login page works for all demo users; each sees only their own modules
+- [ ] Opening a staff URL while logged in as a student is refused server-side
+- [ ] Sunita (chef + warden) sees meal tasks AND roll call on one home screen
+- [ ] Name-picker dropdowns are gone from every page
+
+### Phase 4 — Admin Tabs + Reports
+Staff CRUD, template CRUD from UI, escalation settings UI, proof wall (gallery of timestamped task photos with a "flag as fake" button for management/admin), attendance records, performance report with CSV/Excel export, Hindi toggle polish.
 **Acceptance checks:**
 - [ ] Admin can create a building, staff person, and template end-to-end from UI
-- [ ] Proof wall shows today's photos with timestamps
+- [ ] Proof wall shows today's photos with timestamps and flagging works
 - [ ] On-time % report exports correctly
+
+### Phase 5 (OPTIONAL) — AI Photo Content Check
+After each photo upload, asynchronously call a vision AI API with a task-type-specific question: "Does this photo show a freshly prepared meal?" / "Does this photo show a clean, tidy room?". Verdicts: PASS or SUSPICIOUS. SUSPICIOUS photos are FLAGGED for human review on the Proof Wall — never auto-rejected, because lighting/angles cause false positives. The human makes the final call. Requires an API key in config; a config flag enables/disables the feature, and uploads must work normally when it is disabled.
+**Acceptance checks:**
+- [ ] Uploading an unrelated photo (e.g., a blank wall) to a breakfast task gets flagged SUSPICIOUS
+- [ ] A real meal photo passes
+- [ ] Flagged photos appear highlighted on the Proof Wall
+- [ ] With no API key configured, everything still works, just without AI checks
 
 ---
 

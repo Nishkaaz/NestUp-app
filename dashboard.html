@@ -18,36 +18,8 @@
   }
   *{ box-sizing: border-box; }
   body{ margin:0; background: var(--bg); color: var(--text); font-family:'Inter',sans-serif; -webkit-font-smoothing:antialiased; }
-  h1,h2,h3,.brand,.tab,.stat-num,.role-title{ font-family:'Space Grotesk', sans-serif; }
+  h1,h2,h3,.brand,.tab,.stat-num{ font-family:'Space Grotesk', sans-serif; }
   .mono{ font-family:'IBM Plex Mono', monospace; }
-
-  #roleGate{ min-height:100vh; display:flex; align-items:center; justify-content:center; padding:20px; }
-  .gate-card{ max-width:960px; width:100%; }
-  .gate-eyebrow{ color: var(--accent); font-size:12px; letter-spacing:2px; text-transform:uppercase; font-weight:600; margin-bottom:10px; }
-  .gate-title{ font-size:32px; font-weight:700; margin:0 0 8px; }
-  .gate-sub{ color:var(--text-dim); font-size:14.5px; margin-bottom:34px; }
-  .role-grid{ display:grid; grid-template-columns: repeat(auto-fit,minmax(190px,1fr)); gap:14px; }
-  .role-card{ background: var(--surface); border:1px solid var(--line); border-radius:16px; padding:24px 20px; cursor:pointer; transition:.18s; text-align:left; }
-  .role-card:hover{ border-color: var(--accent); transform: translateY(-2px); }
-  .role-glyph{ width:40px; height:40px; border-radius:10px; display:flex; align-items:center; justify-content:center; font-size:18px; margin-bottom:16px; }
-  .role-card[data-role="student"] .role-glyph{ background: var(--accent-dim); color: var(--accent); }
-  .role-card[data-role="technician"] .role-glyph{ background: var(--amber-dim); color: var(--amber); }
-  .role-card[data-role="warden"] .role-glyph{ background: var(--green-dim); color: var(--green); }
-  .role-card[data-role="admin"] .role-glyph{ background: var(--violet-dim); color: var(--violet); }
-  .role-title{ font-size:17px; font-weight:600; margin-bottom:6px; }
-  .role-desc{ font-size:12.5px; color: var(--text-dim); line-height:1.5; }
-
-  .gate-login{ display:none; margin-top:22px; background:var(--surface); border:1px solid var(--line); border-radius:14px; padding:20px; max-width:460px; }
-  .gate-login.active{ display:block; }
-  .gate-login label{ display:block; font-size:12px; color:var(--text-dim); margin-bottom:8px; font-weight:600; }
-  .gate-login select, .gate-login input{ width:100%; margin-bottom:16px; }
-  .gate-login-row{ display:flex; gap:10px; align-items:flex-start; }
-  .gate-login-row input{ flex:1; margin-bottom:0; }
-  .gate-or{ font-size:11px; color:var(--text-dim); margin:-6px 0 10px; text-transform:uppercase; letter-spacing:.6px; }
-  .gate-create-row{ display:flex; gap:8px; margin-bottom:16px; }
-  .gate-create-row input{ flex:1; margin-bottom:0; }
-  .gate-back{ background:none; border:none; color:var(--text-dim); font-size:12.5px; cursor:pointer; margin-top:14px; }
-  .gate-back:hover{ color:var(--text); }
 
   #app{ display:none; }
   #app.active{ display:block; }
@@ -179,39 +151,6 @@
 </style>
 </head>
 <body>
-
-<div id="roleGate">
-  <div class="gate-card">
-    <div class="gate-eyebrow">Hostel Ops · Multi-property operations</div>
-    <div class="gate-title">Who's signing in?</div>
-    <div class="gate-sub">Pick a role to see only what's relevant to you. No password needed yet — this is a working prototype.</div>
-
-    <div class="role-grid">
-      <div class="role-card" data-role="student">
-        <div class="role-glyph">&#9671;</div>
-        <div class="role-title">Student</div>
-        <div class="role-desc">File a complaint, track its status, confirm whether it's fixed, check your attendance.</div>
-      </div>
-      <div class="role-card" data-role="technician">
-        <div class="role-glyph">&#9672;</div>
-        <div class="role-title">Technician</div>
-        <div class="role-desc">See tickets assigned to you, accept or reject, propose visit times, mark work done.</div>
-      </div>
-      <div class="role-card" data-role="warden">
-        <div class="role-glyph">&#9673;</div>
-        <div class="role-title">Warden</div>
-        <div class="role-desc">Run the daily roll call, log late arrivals, browse attendance records for your building.</div>
-      </div>
-      <div class="role-card" data-role="admin">
-        <div class="role-glyph">&#9670;</div>
-        <div class="role-title">Admin</div>
-        <div class="role-desc">Full overview — every ticket, building, technician, warden, student and notification.</div>
-      </div>
-    </div>
-
-    <div class="gate-login" id="gateLogin"></div>
-  </div>
-</div>
 
 <div id="app">
   <header>
@@ -381,7 +320,7 @@
 <div class="toast-wrap" id="toastWrap"></div>
 
 <script>
-const API = "http://127.0.0.1:8080";
+const API = "";  // same origin — the unified app serves this page
 const el = (s) => document.querySelector(s);
 const els = (s) => Array.from(document.querySelectorAll(s));
 
@@ -437,193 +376,51 @@ function openModal(html){ el('#modalBody').innerHTML = html; el('#modalBackdrop'
 function closeModal(){ el('#modalBackdrop').classList.remove('active'); }
 el('#modalBackdrop').addEventListener('click', e=>{ if(e.target.id==='modalBackdrop') closeModal(); });
 
-/* ================= ROLE GATE ================= */
+/* ================= SESSION (unified login) ================= */
 
-let pendingRole = null;
-const gateState = { orgs:[], props:[], people:[] };
+let ME = null;          // /auth/me payload
+let DASH_ROLES = [];    // dashboard roles this person holds
 
-els('.role-card').forEach(card=>{
-  card.addEventListener('click', ()=>{
-    pendingRole = card.dataset.role;
-    renderGateLogin();
-  });
-});
-
-async function renderGateLogin(){
-  const box = el('#gateLogin');
-  box.classList.add('active');
-  gateState.orgs = []; gateState.props = []; gateState.people = [];
-
-  if(pendingRole === 'admin'){
-    box.innerHTML = `
-      <label>Organization</label>
-      <select id="gateOrg"><option value="">Loading…</option></select>
-      <div class="gate-or">or create a new organization</div>
-      <div class="gate-create-row">
-        <input type="text" id="gateNewOrg" placeholder="e.g. Kalash">
-        <button class="btn ghost small" id="gateCreateOrg">Create</button>
-      </div>
-      <label>Your name (any label)</label>
-      <div class="gate-login-row">
-        <input type="text" id="gateName" placeholder="e.g. Head office">
-        <button class="btn" id="gateContinue">Continue</button>
-      </div>
-      <button class="gate-back" id="gateBack">&larr; choose a different role</button>`;
-  } else if(pendingRole === 'technician'){
-    box.innerHTML = `
-      <label>Organization</label>
-      <select id="gateOrg"><option value="">Loading…</option></select>
-      <label>Your phone number</label>
-      <div class="gate-login-row">
-        <input type="text" id="gatePhone" placeholder="e.g. 9876500000">
-        <button class="btn" id="gateContinue">Continue</button>
-      </div>
-      <button class="gate-back" id="gateBack">&larr; choose a different role</button>`;
-  } else {
-    const who = pendingRole === 'student' ? 'student' : 'warden';
-    box.innerHTML = `
-      <label>Organization</label>
-      <select id="gateOrg"><option value="">Loading…</option></select>
-      <label>Property</label>
-      <select id="gateProp" disabled><option value="">Pick an organization first</option></select>
-      <label>Your name (${who})</label>
-      <select id="gatePerson" disabled><option value="">Pick a property first</option></select>
-      <div class="gate-login-row" style="justify-content:flex-end;">
-        <button class="btn" id="gateContinue">Continue</button>
-      </div>
-      <button class="gate-back" id="gateBack">&larr; choose a different role</button>`;
-  }
-
-  el('#gateBack').addEventListener('click', ()=>{ box.classList.remove('active'); box.innerHTML=''; pendingRole=null; });
-  box.onkeydown = (e)=>{
-    if(e.key === 'Enter' && e.target.tagName === 'INPUT'){
-      const btn = el('#gateContinue'); if(btn) btn.click();
-    }
-  };
-
-  // Populate organizations
-  try{
-    gateState.orgs = await api('/organizations');
-  }catch(e){ el('#gateOrg').innerHTML = '<option value="">Could not load</option>'; return; }
-  if(gateState.orgs.length === 0){
-    el('#gateOrg').innerHTML = '<option value="">— none yet —</option>';
-    if(pendingRole !== 'admin'){
-      toast('No organizations exist yet — sign in as Admin and create one first', true);
-    }
-  } else {
-    el('#gateOrg').innerHTML = gateState.orgs.map(o=>`<option value="${o.id}">${esc(o.name)}</option>`).join('');
-  }
-
-  if(pendingRole === 'admin'){
-    el('#gateCreateOrg').addEventListener('click', async ()=>{
-      const name = el('#gateNewOrg').value.trim();
-      if(!name){ toast('Enter an organization name first', true); return; }
-      const org = await api('/organizations', { method:'POST', body: JSON.stringify({ name }) });
-      toast('Organization "' + org.name + '" created');
-      gateState.orgs = await api('/organizations');
-      el('#gateOrg').innerHTML = gateState.orgs.map(o=>`<option value="${o.id}">${esc(o.name)}</option>`).join('');
-      el('#gateOrg').value = org.id;
-      el('#gateNewOrg').value = '';
-    });
-    el('#gateContinue').addEventListener('click', ()=>{
-      const orgId = Number(el('#gateOrg').value);
-      const name = el('#gateName').value.trim();
-      if(!orgId){ toast('Pick or create an organization first', true); return; }
-      if(!name){ toast('Enter a name label first', true); return; }
-      const org = gateState.orgs.find(o=>o.id===orgId);
-      SESSION = { role:'admin', orgId, orgName: org ? org.name : '', name };
-      enterApp();
-    });
-    el('#gateName').focus();
-    return;
-  }
-
-  if(gateState.orgs.length === 0) return;
-
-  if(pendingRole === 'technician'){
-    el('#gateContinue').addEventListener('click', async ()=>{
-      const orgId = Number(el('#gateOrg').value);
-      const phone = el('#gatePhone').value.trim();
-      if(!orgId){ toast('Pick an organization first', true); return; }
-      if(!phone){ toast('Enter your phone number first', true); return; }
-      const techs = await api('/technicians?organization_id=' + orgId);
-      if(techs.length === 0){ toast('No technicians registered in this organization yet', true); return; }
-      const tech = techs.find(t => t.phone === phone);
-      if(!tech){ toast('No technician found with that phone number in this organization', true); return; }
-      const org = gateState.orgs.find(o=>o.id===orgId);
-      SESSION = { role:'technician', orgId, orgName: org ? org.name : '', tech, name: tech.name };
-      enterApp();
-    });
-    el('#gatePhone').focus();
-    return;
-  }
-
-  // student / warden cascading pickers
-  const loadProps = async ()=>{
-    const orgId = Number(el('#gateOrg').value);
-    const propSel = el('#gateProp'), personSel = el('#gatePerson');
-    gateState.props = []; gateState.people = [];
-    personSel.innerHTML = '<option value="">Pick a property first</option>'; personSel.disabled = true;
-    if(!orgId){ propSel.innerHTML = '<option value="">Pick an organization first</option>'; propSel.disabled = true; return; }
-    gateState.props = await api('/organizations/' + orgId + '/properties');
-    if(gateState.props.length === 0){
-      propSel.innerHTML = '<option value="">— none —</option>'; propSel.disabled = true;
-      toast('This organization has no properties yet', true);
-      return;
-    }
-    propSel.innerHTML = gateState.props.map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join('');
-    propSel.disabled = false;
-    loadPeople();
-  };
-  const loadPeople = async ()=>{
-    const propId = Number(el('#gateProp').value);
-    const personSel = el('#gatePerson');
-    gateState.people = [];
-    if(!propId){ personSel.innerHTML = '<option value="">Pick a property first</option>'; personSel.disabled = true; return; }
-    const resource = pendingRole === 'student' ? 'students' : 'wardens';
-    gateState.people = await api('/' + resource + '?property_id=' + propId);
-    if(gateState.people.length === 0){
-      personSel.innerHTML = '<option value="">— none —</option>'; personSel.disabled = true;
-      toast('No ' + resource + ' registered in this property yet', true);
-      return;
-    }
-    personSel.innerHTML = gateState.people.map(p=>{
-      const sub = pendingRole === 'student' ? ' · Room ' + esc(p.room_number) : '';
-      return `<option value="${p.id}">${esc(p.name)}${sub}</option>`;
-    }).join('');
-    personSel.disabled = false;
-  };
-  el('#gateOrg').addEventListener('change', loadProps);
-  el('#gateProp').addEventListener('change', loadPeople);
-  el('#gateContinue').addEventListener('click', ()=>{
-    const orgId = Number(el('#gateOrg').value);
-    const propId = Number(el('#gateProp').value);
-    const personId = Number(el('#gatePerson').value);
-    if(!orgId || !propId || !personId){ toast('Complete all three picks first', true); return; }
-    const org = gateState.orgs.find(o=>o.id===orgId);
-    const prop = gateState.props.find(p=>p.id===propId);
-    const person = gateState.people.find(p=>p.id===personId);
-    const base = {
-      orgId, orgName: org ? org.name : '',
-      propertyId: propId, propertyName: prop ? prop.name : '',
-    };
-    if(pendingRole === 'student'){
-      SESSION = { ...base, role:'student', student: person, name: person.name };
-    } else {
-      SESSION = { ...base, role:'warden', warden: person, name: person.name };
-    }
-    enterApp();
-  });
-  loadProps();
+function modulesToDashRoles(modules){
+  const roles = [];
+  if(modules.includes('my-complaints') || modules.includes('my-attendance')) roles.push('student');
+  if(modules.includes('ticket-inbox')) roles.push('technician');
+  if(modules.includes('roll-call') || modules.includes('late-arrivals') || modules.includes('records')) roles.push('warden');
+  if(modules.includes('admin')) roles.push('admin');
+  return roles;
 }
 
-el('#switchRole').addEventListener('click', ()=>{
-  SESSION = null;
-  el('#app').classList.remove('active');
-  el('#roleGate').style.display = 'flex';
-  const box = el('#gateLogin');
-  box.classList.remove('active'); box.innerHTML = '';
-  pendingRole = null;
+async function bootFromSession(){
+  let me;
+  try{
+    const res = await fetch(API + '/auth/me');
+    if(res.status === 401){ location.href = '/'; return; }
+    me = await res.json();
+  }catch(e){ location.href = '/'; return; }
+  ME = me;
+  DASH_ROLES = modulesToDashRoles(me.modules || []);
+  if(DASH_ROLES.length === 0){ location.href = '/'; return; }
+
+  SESSION = {
+    role: DASH_ROLES[0],
+    orgId: me.organization ? me.organization.id : null,
+    orgName: me.organization ? me.organization.name : '',
+    propertyId: me.property ? me.property.id : null,
+    propertyName: me.property ? me.property.name : '',
+    name: me.user.name,
+  };
+  if(me.student) SESSION.student = me.student;
+  if(me.technician) SESSION.tech = me.technician;
+  if(me.warden) SESSION.warden = me.warden;
+  else if(DASH_ROLES.includes('warden') && me.staff)
+    SESSION.warden = { id: me.staff.id, name: me.user.name };  // warden duty via staff record (e.g. Sunita)
+  enterApp();
+}
+
+el('#switchRole').textContent = 'log out';
+el('#switchRole').addEventListener('click', async ()=>{
+  await fetch(API + '/auth/logout', { method:'POST' }).catch(()=>{});
+  location.href = '/';
 });
 
 /* ================= APP SHELL ================= */
@@ -650,11 +447,17 @@ const TAB_CONFIG = {
 };
 
 function enterApp(){
-  el('#roleGate').style.display = 'none';
   el('#app').classList.add('active');
 
-  const tabs = TAB_CONFIG[SESSION.role];
-  el('#tabNav').innerHTML = tabs.map((t,i)=>`<button class="tab ${i===0?'active':''}" data-view="${t.key}">${t.label}</button>`).join('');
+  // merge the tab sets of every dashboard role this person holds
+  const seen = new Set();
+  const tabs = [];
+  for(const r of DASH_ROLES) for(const t of TAB_CONFIG[r]){
+    if(!seen.has(t.key)){ seen.add(t.key); tabs.push(t); }
+  }
+  const hashView = (location.hash || '').slice(1);
+  const firstKey = tabs.some(t=>t.key===hashView) ? hashView : tabs[0].key;
+  el('#tabNav').innerHTML = tabs.map((t,i)=>`<button class="tab ${t.key===firstKey?'active':''}" data-view="${t.key}">${t.label}</button>`).join('');
   els('.tab').forEach(tab=>{
     tab.addEventListener('click', ()=>{
       els('.tab').forEach(t=>t.classList.remove('active'));
@@ -665,10 +468,10 @@ function enterApp(){
     });
   });
   els('.view').forEach(v=>v.classList.remove('active'));
-  el('#view-' + tabs[0].key).classList.add('active');
+  el('#view-' + firstKey).classList.add('active');
 
   const roleLabels = { student:'Student portal', technician:'Technician portal', warden:'Warden portal', admin:'Admin — full overview' };
-  el('#roleSmall').textContent = roleLabels[SESSION.role];
+  el('#roleSmall').textContent = DASH_ROLES.map(r=>roleLabels[r]).join(' + ');
   el('#whoAvatar').textContent = (SESSION.name||'?').trim().slice(0,2).toUpperCase();
 
   if(SESSION.role === 'student'){
@@ -683,7 +486,7 @@ function enterApp(){
     el('#whoLabel').textContent = SESSION.name + ' · ' + SESSION.orgName;
   }
 
-  routeLoad(tabs[0].key);
+  routeLoad(firstKey);
 }
 
 async function routeLoad(viewKey){
@@ -1390,6 +1193,8 @@ async function loadAdminNotifications(){
 async function adminMarkRead(id){ await api(`/notifications/${id}/read`, { method:'PATCH' }); loadAdminNotifications(); }
 el('#recipientPicker').addEventListener('change', loadAdminNotifications);
 el('#btnRefreshNotif').addEventListener('click', loadAdminNotifications);
+
+bootFromSession();
 </script>
 </body>
 </html>

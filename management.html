@@ -1,0 +1,533 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Management Portal</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&family=IBM+Plex+Mono:wght@500;600&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --bg: #12161f; --surface: #1a202c; --surface-2: #212838; --line: #2a3244;
+    --text: #e7eaf1; --text-dim: #8b93a7;
+    --accent: #2dd4bf; --amber: #f0b429; --rose: #f0577a; --green: #34d399;
+    --rose-dim: #3d1e28; --green-dim: #14332a; --amber-dim: #3d3218; --accent-dim: #1a4a45;
+  }
+  *{ box-sizing:border-box; }
+  body{ margin:0; background:var(--bg); color:var(--text); font-family:'Inter',sans-serif; font-size:15px; }
+  h1,h2,h3{ font-family:'Space Grotesk',sans-serif; }
+  .mono{ font-family:'IBM Plex Mono',monospace; }
+  .app{ max-width:1080px; margin:0 auto; padding:0 20px 60px; }
+
+  .btn{ display:inline-flex; align-items:center; justify-content:center; gap:8px; min-height:42px;
+        border:none; border-radius:10px; font-family:'Space Grotesk',sans-serif; font-size:14px; font-weight:600;
+        cursor:pointer; padding:8px 18px; transition:.15s; }
+  .btn:active{ transform:scale(.97); }
+  .btn-primary{ background:var(--accent); color:#0b1514; }
+  .btn-green{ background:var(--green); color:#07130e; }
+  .btn-ghost{ background:var(--surface-2); color:var(--text); border:1px solid var(--line); }
+  .btn-danger{ background:var(--rose-dim); color:var(--rose); border:1px solid var(--rose); }
+  .btn.small{ min-height:34px; font-size:13px; padding:5px 12px; }
+
+  input,select,textarea{ background:var(--surface-2); color:var(--text); border:1px solid var(--line);
+        border-radius:10px; font-family:'Inter',sans-serif; font-size:14px; padding:10px 12px; }
+  label{ font-size:12px; color:var(--text-dim); font-weight:600; display:block; margin-bottom:5px; }
+
+  /* login */
+  #loginView{ max-width:420px; margin:12vh auto; display:flex; flex-direction:column; gap:16px; }
+  .gate-eyebrow{ color:var(--accent); font-size:13px; letter-spacing:2px; text-transform:uppercase; font-weight:600; }
+  .gate-title{ font-size:32px; margin:0; }
+  .gate-sub{ color:var(--text-dim); margin:0; }
+  #loginView select{ width:100%; min-height:48px; }
+  .step-label{ font-size:13px; color:var(--text-dim); font-weight:600; margin-bottom:-8px; }
+
+  /* header */
+  #mainView{ display:none; }
+  .hdr{ display:flex; align-items:center; gap:14px; padding:20px 0 14px; border-bottom:1px solid var(--line); flex-wrap:wrap; }
+  .hdr-name{ font-family:'Space Grotesk'; font-size:22px; font-weight:700; }
+  .hdr-bldg{ color:var(--text-dim); font-size:14px; }
+  .hdr-right{ margin-left:auto; display:flex; gap:10px; }
+
+  .tabs{ display:flex; gap:6px; padding:14px 0; flex-wrap:wrap; }
+  .tab{ background:var(--surface-2); border:1px solid var(--line); color:var(--text-dim); border-radius:10px;
+        padding:9px 18px; font-family:'Space Grotesk'; font-weight:600; font-size:14px; cursor:pointer; }
+  .tab.active{ background:var(--accent-dim); border-color:var(--accent); color:var(--accent); }
+  .panel{ display:none; } .panel.active{ display:block; }
+
+  /* summary */
+  .summary{ display:flex; gap:14px; flex-wrap:wrap; margin-bottom:18px; }
+  .sum-card{ flex:1; min-width:140px; background:var(--surface); border:1px solid var(--line); border-radius:14px; padding:16px 18px; }
+  .sum-num{ font-family:'IBM Plex Mono'; font-size:30px; font-weight:600; }
+  .sum-lbl{ font-size:12px; color:var(--text-dim); text-transform:uppercase; letter-spacing:1px; margin-top:2px; }
+  .sum-card.c-green .sum-num{ color:var(--green); } .sum-card.c-amber .sum-num{ color:var(--amber); } .sum-card.c-rose .sum-num{ color:var(--rose); }
+
+  .sec-title{ font-size:16px; font-weight:700; font-family:'Space Grotesk'; margin:22px 0 10px; }
+  .card{ background:var(--surface); border:1px solid var(--line); border-radius:14px; padding:14px 16px; margin-bottom:10px;
+         display:flex; align-items:center; gap:14px; flex-wrap:wrap; }
+  .card .icon{ font-size:24px; }
+  .card .main{ flex:1; min-width:180px; }
+  .card .title{ font-weight:600; font-size:15px; }
+  .card .sub{ font-size:13px; color:var(--text-dim); margin-top:3px; }
+  .badge{ display:inline-block; border-radius:8px; font-size:11.5px; font-weight:700; padding:3px 9px; }
+  .b-rose{ background:var(--rose-dim); color:var(--rose); border:1px solid var(--rose); }
+  .b-amber{ background:var(--amber-dim); color:var(--amber); border:1px solid var(--amber); }
+  .b-green{ background:var(--green-dim); color:var(--green); border:1px solid var(--green); }
+  .b-dim{ background:var(--surface-2); color:var(--text-dim); border:1px solid var(--line); }
+  .empty{ text-align:center; padding:36px 16px; color:var(--text-dim); }
+
+  /* floor map */
+  .tile-grid{ display:grid; grid-template-columns:repeat(auto-fill,minmax(120px,1fr)); gap:10px; margin-top:12px; }
+  .tile{ min-height:70px; border-radius:12px; border:1.5px solid var(--line); background:var(--surface-2);
+         display:flex; align-items:center; justify-content:center; text-align:center; font-weight:600; font-size:14px; padding:8px; }
+  .tile.done{ background:var(--green-dim); border-color:var(--green); color:var(--green); }
+
+  /* template form */
+  .form-grid{ display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:12px; }
+  .form-grid .full{ grid-column:1/-1; }
+  .day-chips,.staff-chips{ display:flex; gap:8px; flex-wrap:wrap; }
+  .pick{ border:1.5px solid var(--line); background:var(--surface-2); color:var(--text-dim); border-radius:10px;
+         padding:8px 14px; cursor:pointer; font-size:13px; font-weight:600; }
+  .pick.on{ border-color:var(--accent); color:var(--accent); background:var(--accent-dim); }
+
+  /* modal */
+  .modal-backdrop{ display:none; position:fixed; inset:0; background:rgba(8,10,15,.82); z-index:50; align-items:center; justify-content:center; padding:16px; }
+  .modal-backdrop.active{ display:flex; }
+  .modal{ background:var(--surface); border:1px solid var(--line); border-radius:16px; padding:22px; width:100%; max-width:560px; max-height:88vh; overflow-y:auto; }
+  .modal h3{ margin:0 0 16px; }
+
+  .toast-wrap{ position:fixed; bottom:20px; left:50%; transform:translateX(-50%); z-index:99; display:flex; flex-direction:column; gap:8px; width:min(92vw,440px); }
+  .toast{ background:var(--surface-2); border:1px solid var(--line); border-left:3px solid var(--accent); padding:14px 16px; border-radius:10px; font-size:14px; box-shadow:0 8px 24px rgba(0,0,0,.4); }
+  .toast.err{ border-left-color:var(--rose); }
+</style>
+</head>
+<body>
+<div class="app">
+
+  <!-- LOGIN -->
+  <div id="loginView">
+    <div>
+      <div class="gate-eyebrow">Management Portal</div>
+      <h1 class="gate-title">Exceptions &amp; Tasks</h1>
+      <p class="gate-sub">Sign in to see overdue work across your buildings.</p>
+    </div>
+    <div class="step-label">Organization</div>
+    <select id="orgSelect"></select>
+    <div class="step-label">Building</div>
+    <select id="propSelect" disabled></select>
+    <div class="step-label">Your name (management)</div>
+    <select id="staffSelect" disabled></select>
+    <button class="btn btn-primary" id="loginBtn">Sign in</button>
+  </div>
+
+  <!-- MAIN -->
+  <div id="mainView">
+    <div class="hdr">
+      <div>
+        <div class="hdr-name" id="headerName"></div>
+        <div class="hdr-bldg" id="headerBldg"></div>
+      </div>
+      <div class="hdr-right">
+        <button class="btn btn-ghost small" id="refreshBtn">⟳ Refresh</button>
+        <button class="btn btn-ghost small" id="switchBtn">⇄ Switch</button>
+      </div>
+    </div>
+
+    <div class="tabs">
+      <button class="tab active" data-tab="exceptions">⚠️ Exceptions</button>
+      <button class="tab" data-tab="floormap">🗺️ Floor Map</button>
+      <button class="tab" data-tab="templates">📋 Task Templates</button>
+      <button class="tab" data-tab="escalations">🚨 Escalations</button>
+    </div>
+
+    <!-- EXCEPTIONS -->
+    <div class="panel active" id="panel-exceptions">
+      <div class="summary" id="summaryRow"></div>
+      <div class="sec-title">Overdue tasks</div>
+      <div id="overdueList"></div>
+      <div class="sec-title">Can't-do reports</div>
+      <div id="cantdoList"></div>
+      <div class="sec-title">Absent staff (tasks today, no punch-in)</div>
+      <div id="absentList"></div>
+    </div>
+
+    <!-- FLOOR MAP -->
+    <div class="panel" id="panel-floormap">
+      <div class="sec-title">Live floor map</div>
+      <div id="floorInstances"></div>
+    </div>
+
+    <!-- TEMPLATES -->
+    <div class="panel" id="panel-templates">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin:8px 0 14px;">
+        <div class="sec-title" style="margin:0;">Recurring templates</div>
+        <button class="btn btn-primary small" id="newTplBtn">+ New template</button>
+      </div>
+      <div id="templateList"></div>
+    </div>
+
+    <!-- ESCALATIONS -->
+    <div class="panel" id="panel-escalations">
+      <div class="sec-title">Escalation log (today)</div>
+      <div id="escalationList"></div>
+    </div>
+  </div>
+</div>
+
+<!-- REASSIGN MODAL -->
+<div class="modal-backdrop" id="reassignModal">
+  <div class="modal">
+    <h3 id="reassignTitle">Reassign task</h3>
+    <label>New assignee</label>
+    <select id="reassignSelect" style="width:100%; min-height:44px;"></select>
+    <div style="display:flex; gap:10px; margin-top:18px;">
+      <button class="btn btn-primary" id="reassignConfirm">Reassign</button>
+      <button class="btn btn-ghost" id="reassignCancel">Cancel</button>
+    </div>
+  </div>
+</div>
+
+<!-- TEMPLATE MODAL -->
+<div class="modal-backdrop" id="templateModal">
+  <div class="modal">
+    <h3 id="tplFormTitle">New template</h3>
+    <div class="form-grid">
+      <div><label>Title</label><input id="tfTitle" style="width:100%"></div>
+      <div><label>Icon (emoji)</label><input id="tfIcon" style="width:100%" value="🧹"></div>
+      <div><label>Task type</label>
+        <select id="tfType" style="width:100%">
+          <option value="simple">Simple (photo)</option>
+          <option value="checklist">Checklist (rooms)</option>
+          <option value="substeps">Sub-steps (flow)</option>
+        </select>
+      </div>
+      <div class="full"><label>Sub-item labels (comma-separated; for checklist/substeps)</label><input id="tfSubitems" style="width:100%" placeholder="Room 201, Room 202, ..."></div>
+      <div><label>Appears at</label><input id="tfSchedule" type="time" style="width:100%"></div>
+      <div><label>Due by</label><input id="tfDeadline" type="time" style="width:100%"></div>
+      <div><label>Recurrence</label>
+        <select id="tfRecurrence" style="width:100%">
+          <option value="daily">Daily</option>
+          <option value="weekly">Weekly (pick days)</option>
+        </select>
+      </div>
+      <div class="full" id="dayPickWrap" style="display:none;"><label>Days</label><div class="day-chips" id="dayChips"></div></div>
+      <div class="full"><label>Assign to</label><div class="staff-chips" id="staffChips"></div></div>
+      <div><label>Photo proof</label>
+        <select id="tfPhotoReq" style="width:100%"><option value="yes">Required</option><option value="no">Not required</option></select>
+      </div>
+      <div><label>Photos needed</label><input id="tfPhotoCount" type="number" min="1" value="1" style="width:100%"></div>
+      <div><label>Staff reminder (min after due)</label><input id="tfReminder" type="number" value="15" style="width:100%"></div>
+      <div><label>Escalate to mgmt (min)</label><input id="tfMgmt" type="number" value="30" style="width:100%"></div>
+      <div><label>Escalate to admin (min)</label><input id="tfAdmin" type="number" value="120" style="width:100%"></div>
+      <div><label>Urgent</label>
+        <select id="tfUrgent" style="width:100%"><option value="no">No</option><option value="yes">Yes — alert mgmt + admin in parallel</option></select>
+      </div>
+    </div>
+    <div style="display:flex; gap:10px; margin-top:18px;">
+      <button class="btn btn-primary" id="tplSave">Save</button>
+      <button class="btn btn-ghost" id="tplCancel">Cancel</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast-wrap" id="toastWrap"></div>
+
+<script>
+const API = "http://127.0.0.1:8080";
+let user = null, propertyId = null, propertyName = "";
+let refreshTimer = null;
+let allStaff = [];
+
+function todayISO(){ const d=new Date(); return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0"); }
+function fmtTime(iso){ if(!iso) return ""; return new Date(iso).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"}); }
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+function toast(msg, isErr){ const el=document.createElement("div"); el.className="toast"+(isErr?" err":""); el.textContent=msg; document.getElementById("toastWrap").appendChild(el); setTimeout(()=>el.remove(),3200); }
+async function api(path, opts){ const res=await fetch(API+path,opts); const data=await res.json().catch(()=>({})); if(!res.ok) throw new Error(data.detail||res.statusText); return data; }
+
+/* ---------- login ---------- */
+const orgSelect=document.getElementById("orgSelect"), propSelect=document.getElementById("propSelect"), staffSelect=document.getElementById("staffSelect");
+function fillSelect(sel, items, labelFn){ sel.innerHTML=""; for(const it of items){ const o=document.createElement("option"); o.value=it.id; o.textContent=labelFn(it); sel.appendChild(o);} sel.disabled=items.length===0; }
+async function loadOrgs(){ const orgs=await api("/organizations"); fillSelect(orgSelect,orgs,o=>o.name); await loadProps(); }
+async function loadProps(){ const id=orgSelect.value; if(!id){fillSelect(propSelect,[],x=>x);fillSelect(staffSelect,[],x=>x);return;} const props=await api(`/organizations/${id}/properties`); fillSelect(propSelect,props,p=>p.name); await loadMgmt(); }
+async function loadMgmt(){
+  const pid=propSelect.value; if(!pid){fillSelect(staffSelect,[],x=>x);return;}
+  const people=(await api(`/staff?property_id=${pid}`)).filter(s=>s.active==="active" && (s.duties||"").split(",").map(x=>x.trim()).includes("management"));
+  fillSelect(staffSelect,people,s=>s.name);
+}
+orgSelect.addEventListener("change",loadProps);
+propSelect.addEventListener("change",loadMgmt);
+document.getElementById("loginBtn").addEventListener("click", async ()=>{
+  const id=staffSelect.value; if(!id) return;
+  user=await api(`/staff/${id}`);
+  propertyId=parseInt(propSelect.value);
+  propertyName=propSelect.options[propSelect.selectedIndex].textContent;
+  localStorage.setItem("mgmtPortalUser",JSON.stringify({staffId:user.id, propertyId, propertyName}));
+  enterMain();
+});
+document.getElementById("switchBtn").addEventListener("click",()=>{
+  localStorage.removeItem("mgmtPortalUser"); user=null; clearInterval(refreshTimer);
+  document.getElementById("mainView").style.display="none"; document.getElementById("loginView").style.display="flex";
+});
+
+/* ---------- main ---------- */
+async function enterMain(){
+  document.getElementById("loginView").style.display="none";
+  document.getElementById("mainView").style.display="block";
+  document.getElementById("headerName").textContent=user.name;
+  document.getElementById("headerBldg").textContent="🏢 "+propertyName;
+  allStaff=(await api(`/staff?property_id=${propertyId}`)).filter(s=>s.active==="active");
+  await refreshAll();
+  clearInterval(refreshTimer);
+  refreshTimer=setInterval(refreshActive, 30000);
+}
+document.getElementById("refreshBtn").addEventListener("click",refreshAll);
+async function refreshActive(){
+  const tab=document.querySelector(".tab.active").dataset.tab;
+  if(tab==="exceptions") await loadExceptions();
+  else if(tab==="floormap") await loadFloorMap();
+  else if(tab==="escalations") await loadEscalations();
+}
+async function refreshAll(){ await loadExceptions(); await loadFloorMap(); await loadTemplates(); await loadEscalations(); }
+
+/* tabs */
+document.querySelectorAll(".tab").forEach(btn=>btn.addEventListener("click",()=>{
+  document.querySelectorAll(".tab").forEach(b=>b.classList.remove("active"));
+  document.querySelectorAll(".panel").forEach(p=>p.classList.remove("active"));
+  btn.classList.add("active");
+  document.getElementById("panel-"+btn.dataset.tab).classList.add("active");
+}));
+
+/* ---------- exceptions ---------- */
+async function loadExceptions(){
+  const data=await api(`/management/overview?property_id=${propertyId}&date=${todayISO()}`);
+  const s=data.summary;
+  document.getElementById("summaryRow").innerHTML=`
+    <div class="sum-card"><div class="sum-num">${s.total}</div><div class="sum-lbl">Tasks today</div></div>
+    <div class="sum-card c-green"><div class="sum-num">${s.done}</div><div class="sum-lbl">Done</div></div>
+    <div class="sum-card c-amber"><div class="sum-num">${s.late}</div><div class="sum-lbl">Late</div></div>
+    <div class="sum-card c-rose"><div class="sum-num">${s.unresolved}</div><div class="sum-lbl">Unresolved</div></div>`;
+
+  const ov=document.getElementById("overdueList");
+  ov.innerHTML = data.overdue.length ? "" : `<div class="empty">No overdue tasks 🎉</div>`;
+  for(const o of data.overdue){
+    const card=document.createElement("div"); card.className="card";
+    card.innerHTML=`<div class="icon">${esc(o.icon||"🧹")}</div>
+      <div class="main"><div class="title">${esc(o.title)}</div>
+      <div class="sub">${esc(o.staff_name)} · due ${esc(o.deadline)} · <span class="badge b-rose">${o.minutes_overdue} min overdue</span></div></div>`;
+    card.appendChild(callBtn(o.staff_phone));
+    card.appendChild(reassignBtn(o.id, o.title));
+    ov.appendChild(card);
+  }
+
+  const cd=document.getElementById("cantdoList");
+  cd.innerHTML = data.cant_do.length ? "" : `<div class="empty">No can't-do reports</div>`;
+  for(const c of data.cant_do){
+    const card=document.createElement("div"); card.className="card";
+    card.innerHTML=`<div class="icon">${esc(c.icon||"🧹")}</div>
+      <div class="main"><div class="title">${esc(c.title)}</div>
+      <div class="sub">${esc(c.staff_name)} · ${esc(c.time)} · <span class="badge b-amber">⛔ ${esc(c.reason||"")}</span></div></div>`;
+    card.appendChild(callBtn(c.staff_phone));
+    card.appendChild(reassignBtn(c.id, c.title));
+    cd.appendChild(card);
+  }
+
+  const ab=document.getElementById("absentList");
+  ab.innerHTML = data.absent.length ? "" : `<div class="empty">Everyone punched in ✅</div>`;
+  for(const a of data.absent){
+    const card=document.createElement("div"); card.className="card";
+    card.innerHTML=`<div class="icon">👤</div>
+      <div class="main"><div class="title">${esc(a.name)}</div>
+      <div class="sub">${esc(a.duties||"")}</div></div><span class="badge b-rose">ABSENT</span>`;
+    card.appendChild(callBtn(a.phone));
+    ab.appendChild(card);
+  }
+}
+function callBtn(phone){
+  const a=document.createElement("a");
+  if(phone){ a.href="tel:"+phone; a.className="btn btn-ghost small"; a.textContent="📞 Call"; }
+  else { a.className="btn btn-ghost small"; a.textContent="No number"; a.style.pointerEvents="none"; a.style.opacity=".4"; }
+  return a;
+}
+
+/* ---------- reassign ---------- */
+let reassignInstanceId=null;
+function reassignBtn(instanceId, title){
+  const b=document.createElement("button"); b.className="btn btn-danger small"; b.textContent="⇄ Reassign";
+  b.addEventListener("click",()=>{
+    reassignInstanceId=instanceId;
+    document.getElementById("reassignTitle").textContent=`Reassign: ${title}`;
+    fillSelect(document.getElementById("reassignSelect"), allStaff, s=>`${s.name} (${s.duties})`);
+    document.getElementById("reassignModal").classList.add("active");
+  });
+  return b;
+}
+document.getElementById("reassignCancel").addEventListener("click",()=>document.getElementById("reassignModal").classList.remove("active"));
+document.getElementById("reassignConfirm").addEventListener("click",async ()=>{
+  const sid=document.getElementById("reassignSelect").value; if(!sid) return;
+  try{
+    await api(`/task-instances/${reassignInstanceId}/reassign`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({staff_id:parseInt(sid)})});
+    toast("Task reassigned");
+    document.getElementById("reassignModal").classList.remove("active");
+    await loadExceptions();
+  }catch(e){ toast("Reassign failed",true); }
+});
+
+/* ---------- floor map ---------- */
+async function loadFloorMap(){
+  const instances=(await api(`/task-instances?date=${todayISO()}&property_id=${propertyId}`)).filter(t=>t.task_type==="checklist"||t.task_type==="substeps");
+  const box=document.getElementById("floorInstances");
+  box.innerHTML = instances.length ? "" : `<div class="empty">No checklist/floor tasks today</div>`;
+  for(const t of instances){
+    const wrap=document.createElement("div"); wrap.className="card"; wrap.style.display="block";
+    const doneSubs=t.subitems.filter(s=>s.status==="DONE").length;
+    wrap.innerHTML=`<div style="display:flex; align-items:center; gap:12px;">
+      <div class="icon">${esc(t.icon||"🧹")}</div>
+      <div class="main"><div class="title">${esc(t.title)}</div>
+      <div class="sub">${esc(t.staff_name)} · ${esc(t.schedule_time)}–${esc(t.deadline_time)}</div></div>
+      <span class="badge ${doneSubs===t.subitems.length&&t.subitems.length?"b-green":"b-amber"}">${doneSubs}/${t.subitems.length}</span></div>`;
+    const grid=document.createElement("div"); grid.className="tile-grid";
+    for(const s of t.subitems){
+      const tile=document.createElement("div"); tile.className="tile"+(s.status==="DONE"?" done":"");
+      tile.textContent=(s.status==="DONE"?"✅ ":"")+s.label;
+      grid.appendChild(tile);
+    }
+    wrap.appendChild(grid);
+    box.appendChild(wrap);
+  }
+}
+
+/* ---------- templates ---------- */
+let editingTemplateId=null;
+const DAY_NAMES=["Mon","Tue","Wed","Thu","Fri","Sat","Sun"];
+function buildDayChips(selected){
+  const box=document.getElementById("dayChips"); box.innerHTML="";
+  DAY_NAMES.forEach((d,i)=>{
+    const c=document.createElement("button"); c.type="button"; c.className="pick"+(selected.includes(i)?" on":""); c.textContent=d; c.dataset.day=i;
+    c.addEventListener("click",()=>c.classList.toggle("on"));
+    box.appendChild(c);
+  });
+}
+function buildStaffChips(selectedIds){
+  const box=document.getElementById("staffChips"); box.innerHTML="";
+  for(const s of allStaff){
+    const c=document.createElement("button"); c.type="button"; c.className="pick"+(selectedIds.includes(s.id)?" on":""); c.textContent=s.name; c.dataset.sid=s.id;
+    c.addEventListener("click",()=>c.classList.toggle("on"));
+    box.appendChild(c);
+  }
+}
+document.getElementById("tfRecurrence").addEventListener("change",e=>{
+  document.getElementById("dayPickWrap").style.display=e.target.value==="weekly"?"block":"none";
+});
+async function loadTemplates(){
+  const list=await api(`/task-templates?property_id=${propertyId}`);
+  const box=document.getElementById("templateList"); box.innerHTML="";
+  for(const t of list){
+    let labels=[]; try{ labels=JSON.parse(t.subitem_labels||"[]"); }catch(e){}
+    let sublabels=[];
+    try{ sublabels=JSON.parse(t.subitem_labels||"[]"); }catch(e){}
+    const card=document.createElement("div"); card.className="card";
+    const staffNames=(t.staff_ids||"").split(",").filter(Boolean).map(id=>{const s=allStaff.find(x=>x.id==id);return s?s.name:"#"+id;}).join(", ");
+    const recur = t.recurrence_type==="weekly" ? "Weekly "+(t.recurrence_days||"").split(",").filter(Boolean).map(d=>DAY_NAMES[+d]).join("/") : "Daily";
+    card.innerHTML=`<div class="icon">${esc(t.icon||"🧹")}</div>
+      <div class="main"><div class="title">${esc(t.title)} ${t.urgent==="yes"?'<span class="badge b-rose">⚡ URGENT</span>':""} ${t.active!=="active"?'<span class="badge b-dim">PAUSED</span>':""}</div>
+      <div class="sub">${esc(staffNames)} · ${esc(t.schedule_time)}–${esc(t.deadline_time)} · ${recur} · ${t.task_type}${sublabels.length?` (${sublabels.length} items)`:""}</div></div>`;
+    const editB=document.createElement("button"); editB.className="btn btn-ghost small"; editB.textContent="✏️ Edit";
+    editB.addEventListener("click",()=>openTemplateForm(t));
+    const pauseB=document.createElement("button"); pauseB.className="btn btn-ghost small"; pauseB.textContent=t.active==="active"?"⏸ Pause":"▶ Resume";
+    pauseB.addEventListener("click",async ()=>{ await api(`/task-templates/${t.id}/pause`,{method:"POST"}); await loadTemplates(); });
+    card.appendChild(editB); card.appendChild(pauseB);
+    box.appendChild(card);
+  }
+}
+document.getElementById("newTplBtn").addEventListener("click",()=>openTemplateForm(null));
+function openTemplateForm(t){
+  editingTemplateId=t?t.id:null;
+  document.getElementById("tplFormTitle").textContent=t?`Edit: ${t.title}`:"New template";
+  document.getElementById("tfTitle").value=t?t.title:"";
+  document.getElementById("tfIcon").value=t?t.icon:"🧹";
+  document.getElementById("tfType").value=t?t.task_type:"simple";
+  let labels=[]; if(t){ try{ labels=JSON.parse(t.subitem_labels||"[]"); }catch(e){} }
+  document.getElementById("tfSubitems").value=labels.join(", ");
+  document.getElementById("tfSchedule").value=t?t.schedule_time:"08:00";
+  document.getElementById("tfDeadline").value=t?t.deadline_time:"08:30";
+  document.getElementById("tfRecurrence").value=t?t.recurrence_type:"daily";
+  document.getElementById("dayPickWrap").style.display=(t&&t.recurrence_type==="weekly")?"block":"none";
+  buildDayChips(t&&t.recurrence_days?t.recurrence_days.split(",").filter(Boolean).map(Number):[0,1,2,3,4,5]);
+  buildStaffChips(t?(t.staff_ids||"").split(",").filter(Boolean).map(Number):[]);
+  document.getElementById("tfPhotoReq").value=t?t.photo_required:"yes";
+  document.getElementById("tfPhotoCount").value=t?t.photo_count:1;
+  document.getElementById("tfReminder").value=t?t.reminder_minutes:15;
+  document.getElementById("tfMgmt").value=t?t.escalate_mgmt_minutes:30;
+  document.getElementById("tfAdmin").value=t?t.escalate_admin_minutes:120;
+  document.getElementById("tfUrgent").value=t?t.urgent:"no";
+  document.getElementById("templateModal").classList.add("active");
+}
+document.getElementById("tplCancel").addEventListener("click",()=>document.getElementById("templateModal").classList.remove("active"));
+document.getElementById("tplSave").addEventListener("click",async ()=>{
+  const staffIds=[...document.querySelectorAll("#staffChips .pick.on")].map(c=>c.dataset.sid).join(",");
+  const days=[...document.querySelectorAll("#dayChips .pick.on")].map(c=>c.dataset.day).join(",");
+  const subitems=document.getElementById("tfSubitems").value.split(",").map(x=>x.trim()).filter(Boolean);
+  const body={
+    title:document.getElementById("tfTitle").value.trim(),
+    icon:document.getElementById("tfIcon").value||"🧹",
+    staff_ids:staffIds,
+    task_type:document.getElementById("tfType").value,
+    subitem_labels:subitems,
+    schedule_time:document.getElementById("tfSchedule").value,
+    deadline_time:document.getElementById("tfDeadline").value,
+    recurrence_type:document.getElementById("tfRecurrence").value,
+    recurrence_days:document.getElementById("tfRecurrence").value==="weekly"?days:"",
+    photo_required:document.getElementById("tfPhotoReq").value,
+    photo_count:parseInt(document.getElementById("tfPhotoCount").value)||1,
+    reminder_minutes:parseInt(document.getElementById("tfReminder").value)||15,
+    escalate_mgmt_minutes:parseInt(document.getElementById("tfMgmt").value)||30,
+    escalate_admin_minutes:parseInt(document.getElementById("tfAdmin").value)||120,
+    urgent:document.getElementById("tfUrgent").value,
+  };
+  if(!body.title||!body.staff_ids){ toast("Title and assignee required",true); return; }
+  try{
+    if(editingTemplateId){
+      const future=confirm("Apply to ALL FUTURE occurrences?\n\nOK = all future · Cancel = today only");
+      await api(`/task-templates/${editingTemplateId}?scope=${future?"future":"today"}`,{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+      toast(future?"Template updated (future occurrences)":"Today's occurrence updated");
+    }else{
+      await api("/task-templates",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({...body,organization_id:user.organization_id,property_id:propertyId})});
+      await api("/task-templates/generate",{method:"POST"});
+      toast("Template created");
+    }
+    document.getElementById("templateModal").classList.remove("active");
+    await loadTemplates();
+  }catch(e){ toast("Save failed",true); }
+});
+
+/* ---------- escalations ---------- */
+async function loadEscalations(){
+  const logs=await api(`/escalations?property_id=${propertyId}&date=${todayISO()}`);
+  const box=document.getElementById("escalationList");
+  box.innerHTML = logs.length ? "" : `<div class="empty">No escalations today</div>`;
+  const colors={staff_reminder:"b-dim",warden:"b-amber",management:"b-amber",admin:"b-rose"};
+  for(const l of logs){
+    const card=document.createElement("div"); card.className="card";
+    card.innerHTML=`<div class="icon">🚨</div>
+      <div class="main"><div class="title"><span class="badge ${colors[l.level]||"b-dim"}">${esc(l.level.toUpperCase())}</span> → ${esc(l.recipient)}</div>
+      <div class="sub">${esc(l.message)}</div></div>
+      <span class="mono" style="color:var(--text-dim); font-size:12px;">${fmtTime(l.created_at)}</span>`;
+    box.appendChild(card);
+  }
+}
+
+/* ---------- boot ---------- */
+(async function boot(){
+  const saved=localStorage.getItem("mgmtPortalUser");
+  if(saved){
+    try{
+      const s=JSON.parse(saved);
+      user=await api(`/staff/${s.staffId}`);
+      if(user&&user.id){ propertyId=s.propertyId; propertyName=s.propertyName; enterMain(); return; }
+    }catch(e){}
+    localStorage.removeItem("mgmtPortalUser");
+  }
+  try{ await loadOrgs(); }catch(e){ toast("Could not reach server",true); }
+})();
+</script>
+</body>
+</html>

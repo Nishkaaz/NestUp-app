@@ -165,3 +165,23 @@ class StaffAttendance(Base):
     date = Column(String, nullable=False)
     punched_in_at = Column(DateTime, default=datetime.utcnow)
     photo_id = Column(Integer, nullable=True)
+
+
+class BuildingSettings(Base):
+    __tablename__ = "building_settings"
+    id = Column(Integer, primary_key=True, index=True)
+    property_id = Column(Integer, nullable=False, unique=True)
+    warden_enabled = Column(String, default="no")  # warden tier in escalation ladder: yes | no (default no)
+    reminder_minutes = Column(Integer, nullable=True)  # NULL = fall back to template value
+    escalate_mgmt_minutes = Column(Integer, nullable=True)
+    escalate_admin_minutes = Column(Integer, nullable=True)
+
+
+class EscalationLog(Base):
+    __tablename__ = "escalation_log"
+    id = Column(Integer, primary_key=True, index=True)
+    instance_id = Column(Integer, nullable=False)
+    level = Column(String, nullable=False)  # staff_reminder | warden | management | admin
+    recipient = Column(String, nullable=False)
+    message = Column(String, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow)

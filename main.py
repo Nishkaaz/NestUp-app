@@ -6,10 +6,10 @@ from pydantic import BaseModel
 from database import engine, SessionLocal
 from models import (Base, Ticket, Technician, Notification, Student, AttendanceRecord,
                     Organization, Property, Warden, Staff, TaskTemplate, TaskInstance,
-                    TaskSubitem, TaskPhoto, StaffAttendance)
+                    TaskSubitem, TaskPhoto, StaffAttendance, BuildingSettings, EscalationLog)
 from llm_extractor import extract_complaint_details, analyze_feedback
 from notifications import send_notification
-from datetime import datetime, date
+from datetime import datetime, date, timedelta
 import os
 import json
 import uuid
@@ -595,13 +595,95 @@ def generate_instances_job():
         db.close()
 
 
+# ---- Escalation engine (Staff -> Management -> Admin; warden tier optional per building) ----
+def get_building_settings(db: Session, property_id: int) -> BuildingSettings:
+    settings = db.query(BuildingSettings).filter(BuildingSettings.property_id == property_id).first()
+    if not settings:
+        settings = BuildingSettings(property_id=property_id)
+        db.add(settings)
+        db.commit()
+        db.refresh(settings)
+    return settings
+
+
+def log_escalation(db: Session, instance, level: str, recipient: str, message: str):
+    db.add(EscalationLog(instance_id=instance.id, level=level, recipient=recipient, message=message))
+    db.commit()
+    send_notification(recipient=recipient, message=message)
+
+
+def check_escalations(db: Session) -> int:
+    """Fire due escalation steps for overdue task instances. Idempotent via escalation_log."""
+    now = datetime.now()
+    open_instances = db.query(TaskInstance).filter(
+        TaskInstance.status.in_(["PENDING", "IN_PROGRESS"]),
+        TaskInstance.date <= now.date().isoformat()
+    ).all()
+    fired = 0
+    for inst in open_instances:
+        deadline = datetime.fromisoformat(f"{inst.date}T{inst.deadline_time}:00")
+        elapsed_min = (now - deadline).total_seconds() / 60
+        if elapsed_min < 0:
+            continue
+        sent = {row.level for row in db.query(EscalationLog).filter(EscalationLog.instance_id == inst.id).all()}
+        template = db.query(TaskTemplate).filter(TaskTemplate.id == inst.template_id).first()
+        settings = get_building_settings(db, inst.property_id)
+        staff = db.query(Staff).filter(Staff.id == inst.staff_id).first()
+        staff_name = staff.name if staff else f"staff #{inst.staff_id}"
+        prop = db.query(Property).filter(Property.id == inst.property_id).first()
+        building = prop.name if prop else f"building #{inst.property_id}"
+        overdue_txt = f"{int(elapsed_min)} min overdue"
+        base = f"{inst.title} - {building} - assigned to {staff_name} - {overdue_txt}"
+
+        reminder_min = settings.reminder_minutes if settings.reminder_minutes is not None else (template.reminder_minutes if template else 15)
+        mgmt_min = settings.escalate_mgmt_minutes if settings.escalate_mgmt_minutes is not None else (template.escalate_mgmt_minutes if template else 30)
+        admin_min = settings.escalate_admin_minutes if settings.escalate_admin_minutes is not None else (template.escalate_admin_minutes if template else 120)
+
+        if template and template.urgent == "yes":
+            # urgent: management + admin in parallel, skipping the queue
+            if "management" not in sent:
+                log_escalation(db, inst, "management", "management", f"URGENT TASK OVERDUE: {base}")
+                fired += 1
+            if "admin" not in sent:
+                log_escalation(db, inst, "admin", "admin", f"URGENT TASK OVERDUE: {base}")
+                fired += 1
+            continue
+
+        if "staff_reminder" not in sent and elapsed_min >= reminder_min:
+            log_escalation(db, inst, "staff_reminder", f"staff:{inst.staff_id}", f"Reminder: {base}")
+            fired += 1
+        if settings.warden_enabled == "yes" and "warden" not in sent and elapsed_min >= mgmt_min:
+            log_escalation(db, inst, "warden", "warden", f"Staff task overdue in your building: {base}")
+            fired += 1
+        if "management" not in sent and elapsed_min >= mgmt_min:
+            log_escalation(db, inst, "management", "management", f"Task overdue: {base}")
+            fired += 1
+        if "admin" not in sent and elapsed_min >= admin_min:
+            log_escalation(db, inst, "admin", "admin", f"Unresolved task: {base}")
+            fired += 1
+    return fired
+
+
+def escalation_job():
+    db = SessionLocal()
+    try:
+        check_escalations(db)
+    finally:
+        db.close()
+
+
+scheduler = None
+
 @app.on_event("startup")
 def start_task_engine():
+    global scheduler
     from apscheduler.schedulers.background import BackgroundScheduler
     from apscheduler.triggers.cron import CronTrigger
+    from apscheduler.triggers.interval import IntervalTrigger
     generate_instances_job()  # generate today's instances on server start if missing
     scheduler = BackgroundScheduler()
     scheduler.add_job(generate_instances_job, CronTrigger(hour=0, minute=5))
+    scheduler.add_job(escalation_job, IntervalTrigger(seconds=30))
     scheduler.start()
 
 
@@ -790,3 +872,186 @@ def get_punch_in(staff_id: int, date: str, db: Session = Depends(get_db)):
         StaffAttendance.staff_id == staff_id, StaffAttendance.date == date
     ).first()
     return record or {"message": "Not punched in"}
+
+
+# ================= PHASE 2: ESCALATION + MANAGEMENT =================
+class ReassignInput(BaseModel):
+    staff_id: int
+
+class EscalationSettingsInput(BaseModel):
+    warden_enabled: str = "no"  # yes | no
+    reminder_minutes: int | None = None
+    escalate_mgmt_minutes: int | None = None
+    escalate_admin_minutes: int | None = None
+
+class TaskTemplateUpdate(BaseModel):
+    title: str | None = None
+    icon: str | None = None
+    staff_ids: str | None = None
+    task_type: str | None = None
+    subitem_labels: list[str] | None = None
+    schedule_time: str | None = None
+    deadline_time: str | None = None
+    recurrence_type: str | None = None
+    recurrence_days: str | None = None
+    photo_required: str | None = None
+    photo_count: int | None = None
+    reminder_minutes: int | None = None
+    escalate_mgmt_minutes: int | None = None
+    escalate_admin_minutes: int | None = None
+    urgent: str | None = None
+
+
+@app.post("/escalations/check")
+def manual_escalation_check(db: Session = Depends(get_db)):
+    """Run the escalation checker on demand (scheduler also runs it every 30s)."""
+    fired = check_escalations(db)
+    return {"message": f"Escalation check complete, {fired} notification(s) sent"}
+
+
+@app.get("/escalations")
+def list_escalations(property_id: int | None = None, date: str | None = None, db: Session = Depends(get_db)):
+    query = db.query(EscalationLog).join(TaskInstance, EscalationLog.instance_id == TaskInstance.id)
+    if property_id is not None:
+        query = query.filter(TaskInstance.property_id == property_id)
+    if date is not None:
+        query = query.filter(TaskInstance.date == date)
+    logs = query.order_by(EscalationLog.created_at.desc()).all()
+    return [
+        {
+            "id": log.id, "instance_id": log.instance_id, "level": log.level,
+            "recipient": log.recipient, "message": log.message,
+            "created_at": log.created_at.isoformat() if log.created_at else None,
+        }
+        for log in logs
+    ]
+
+
+@app.get("/buildings/{property_id}/escalation-settings")
+def get_escalation_settings(property_id: int, db: Session = Depends(get_db)):
+    return get_building_settings(db, property_id)
+
+
+@app.put("/buildings/{property_id}/escalation-settings")
+def update_escalation_settings(property_id: int, data: EscalationSettingsInput, db: Session = Depends(get_db)):
+    settings = get_building_settings(db, property_id)
+    settings.warden_enabled = "yes" if data.warden_enabled == "yes" else "no"
+    settings.reminder_minutes = data.reminder_minutes
+    settings.escalate_mgmt_minutes = data.escalate_mgmt_minutes
+    settings.escalate_admin_minutes = data.escalate_admin_minutes
+    db.commit()
+    db.refresh(settings)
+    return settings
+
+
+@app.get("/task-instances")
+def list_task_instances(date: str, property_id: int | None = None, db: Session = Depends(get_db)):
+    query = db.query(TaskInstance).filter(TaskInstance.date == date)
+    if property_id is not None:
+        query = query.filter(TaskInstance.property_id == property_id)
+    instances = query.order_by(TaskInstance.schedule_time).all()
+    result = []
+    for inst in instances:
+        row = instance_to_dict(inst, db)
+        staff = db.query(Staff).filter(Staff.id == inst.staff_id).first()
+        row["staff_name"] = staff.name if staff else f"#{inst.staff_id}"
+        row["staff_phone"] = staff.phone if staff else None
+        result.append(row)
+    return result
+
+
+@app.post("/task-instances/{instance_id}/reassign")
+def reassign_task(instance_id: int, data: ReassignInput, db: Session = Depends(get_db)):
+    instance = db.query(TaskInstance).filter(TaskInstance.id == instance_id).first()
+    if not instance:
+        return {"message": "Task not found"}
+    new_staff = db.query(Staff).filter(Staff.id == data.staff_id).first()
+    if not new_staff:
+        return {"message": "Staff not found"}
+    old_staff = db.query(Staff).filter(Staff.id == instance.staff_id).first()
+    old_name = old_staff.name if old_staff else f"#{instance.staff_id}"
+    instance.staff_id = new_staff.id
+    db.commit()
+    db.refresh(instance)
+    send_notification(
+        recipient=f"staff:{new_staff.id}",
+        message=f"Task reassigned to you: {instance.title} on {instance.date} (was {old_name})"
+    )
+    return instance
+
+
+@app.patch("/task-templates/{template_id}")
+def update_task_template(template_id: int, update: TaskTemplateUpdate, scope: str = "future", db: Session = Depends(get_db)):
+    """scope=future edits the template (all future occurrences); scope=today edits only today's pending instances."""
+    template = db.query(TaskTemplate).filter(TaskTemplate.id == template_id).first()
+    if not template:
+        return {"message": "Template not found"}
+    data = {k: v for k, v in update.dict().items() if v is not None}
+    if scope == "today":
+        instances = db.query(TaskInstance).filter(
+            TaskInstance.template_id == template_id,
+            TaskInstance.date == date.today().isoformat(),
+            TaskInstance.status.in_(["PENDING", "IN_PROGRESS"])
+        ).all()
+        for inst in instances:
+            for field in ("title", "icon", "schedule_time", "deadline_time"):
+                if field in data:
+                    setattr(inst, field, data[field])
+        db.commit()
+        return {"message": f"Updated {len(instances)} instance(s) for today only"}
+    if "subitem_labels" in data:
+        data["subitem_labels"] = json.dumps(data["subitem_labels"])
+    for key, value in data.items():
+        setattr(template, key, value)
+    db.commit()
+    db.refresh(template)
+    return template
+
+
+@app.get("/management/overview")
+def management_overview(property_id: int, date: str, db: Session = Depends(get_db)):
+    """Exceptions-only view: overdue tasks, can't-do reports, absent staff + daily summary."""
+    instances = db.query(TaskInstance).filter(
+        TaskInstance.property_id == property_id, TaskInstance.date == date
+    ).all()
+    now = datetime.now()
+    overdue, cant_do = [], []
+    done = late = 0
+    for inst in instances:
+        deadline = datetime.fromisoformat(f"{inst.date}T{inst.deadline_time}:00")
+        staff = db.query(Staff).filter(Staff.id == inst.staff_id).first()
+        staff_name = staff.name if staff else f"#{inst.staff_id}"
+        staff_phone = staff.phone if staff else None
+        if inst.status == "DONE":
+            done += 1
+            if inst.completed_at and inst.completed_at > deadline:
+                late += 1
+        elif inst.status == "CANT_DO":
+            cant_do.append({
+                "id": inst.id, "title": inst.title, "icon": inst.icon,
+                "staff_id": inst.staff_id, "staff_name": staff_name, "staff_phone": staff_phone,
+                "reason": inst.cant_do_reason, "time": inst.schedule_time,
+            })
+        elif now > deadline:
+            overdue.append({
+                "id": inst.id, "title": inst.title, "icon": inst.icon,
+                "staff_id": inst.staff_id, "staff_name": staff_name, "staff_phone": staff_phone,
+                "status": inst.status, "deadline": inst.deadline_time,
+                "minutes_overdue": int((now - deadline).total_seconds() / 60),
+            })
+    # absent staff: has tasks today but no punch-in
+    staff_ids_today = {inst.staff_id for inst in instances}
+    absent = []
+    for sid in staff_ids_today:
+        punched = db.query(StaffAttendance).filter(
+            StaffAttendance.staff_id == sid, StaffAttendance.date == date
+        ).first()
+        if not punched:
+            staff = db.query(Staff).filter(Staff.id == sid).first()
+            if staff and staff.active == "active":
+                absent.append({"id": staff.id, "name": staff.name, "phone": staff.phone, "duties": staff.duties})
+    unresolved = len(overdue) + len(cant_do)
+    return {
+        "summary": {"done": done, "late": late, "unresolved": unresolved, "total": len(instances)},
+        "overdue": overdue, "cant_do": cant_do, "absent": absent,
+    }

@@ -1,0 +1,167 @@
+from sqlalchemy import Column, Integer, String, DateTime
+from sqlalchemy.orm import declarative_base
+from datetime import datetime
+
+Base = declarative_base()
+
+
+class Organization(Base):
+    __tablename__ = "organizations"
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String, nullable=False)
+
+
+class Property(Base):
+    __tablename__ = "properties"
+    id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(Integer, nullable=False)
+    name = Column(String, nullable=False)
+
+
+class Student(Base):
+    __tablename__ = "students"
+    id = Column(Integer, primary_key=True, index=True)
+    property_id = Column(Integer, nullable=False)
+    name = Column(String, nullable=False)
+    room_number = Column(String, nullable=False)
+
+
+class Technician(Base):
+    __tablename__ = "technicians"
+    id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(Integer, nullable=False)
+    name = Column(String, nullable=False)
+    expertise = Column(String, nullable=False)
+    phone = Column(String, nullable=True)
+
+
+class Warden(Base):
+    __tablename__ = "wardens"
+    id = Column(Integer, primary_key=True, index=True)
+    property_id = Column(Integer, nullable=False)
+    name = Column(String, nullable=False)
+    phone = Column(String, nullable=True)
+
+
+class Ticket(Base):
+    __tablename__ = "tickets"
+    id = Column(Integer, primary_key=True, index=True)
+    property_id = Column(Integer, nullable=False)
+    room_number = Column(String, nullable=False)
+    category = Column(String, nullable=True)
+    priority = Column(String, default="MEDIUM")
+    description = Column(String, nullable=True)
+    status = Column(String, default="NEW")
+    technician_id = Column(Integer, nullable=True)
+    rejected_technician_ids = Column(String, default="")
+    proposed_visit_time = Column(String, nullable=True)
+    visit_time_status = Column(String, nullable=True)
+    visit_time_reject_count = Column(Integer, default=0)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class Notification(Base):
+    __tablename__ = "notifications"
+    id = Column(Integer, primary_key=True, index=True)
+    recipient = Column(String, nullable=False)
+    message = Column(String, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    is_read = Column(String, default="unread")
+
+
+class AttendanceRecord(Base):
+    __tablename__ = "attendance_records"
+    id = Column(Integer, primary_key=True, index=True)
+    student_id = Column(Integer, nullable=False)
+    date = Column(String, nullable=False)
+    status = Column(String, default="ABSENT")
+    arrival_time = Column(String, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+# ================= STAFF DUTY MODULE =================
+
+class Staff(Base):
+    __tablename__ = "staff"
+    id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(Integer, nullable=False)
+    property_id = Column(Integer, nullable=False)
+    name = Column(String, nullable=False)
+    phone = Column(String, nullable=True)
+    duties = Column(String, default="")  # comma-separated: chef,housekeeping,laundry,warden,technician,management
+    active = Column(String, default="active")
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class TaskTemplate(Base):
+    __tablename__ = "task_templates"
+    id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(Integer, nullable=False)
+    property_id = Column(Integer, nullable=False)
+    title = Column(String, nullable=False)
+    icon = Column(String, default="🧹")
+    staff_ids = Column(String, nullable=False)  # comma-separated staff ids (one instance per person per day)
+    task_type = Column(String, default="simple")  # simple | checklist | substeps
+    subitem_labels = Column(String, default="[]")  # JSON list of room names (checklist) or step names (substeps)
+    schedule_time = Column(String, nullable=False)  # "08:00" - task appears
+    deadline_time = Column(String, nullable=False)  # "08:30" - task due
+    recurrence_type = Column(String, default="daily")  # daily | weekly | custom
+    recurrence_days = Column(String, default="")  # weekly: "0,1,2,3,4,5" (Mon=0); custom: "2026-07-20,2026-07-22"
+    photo_required = Column(String, default="yes")
+    photo_count = Column(Integer, default=1)
+    reminder_minutes = Column(Integer, default=15)
+    escalate_mgmt_minutes = Column(Integer, default=30)
+    escalate_admin_minutes = Column(Integer, default=120)
+    urgent = Column(String, default="no")
+    active = Column(String, default="active")
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class TaskInstance(Base):
+    __tablename__ = "task_instances"
+    id = Column(Integer, primary_key=True, index=True)
+    template_id = Column(Integer, nullable=False)
+    staff_id = Column(Integer, nullable=False)
+    property_id = Column(Integer, nullable=False)
+    date = Column(String, nullable=False)
+    title = Column(String, nullable=False)
+    icon = Column(String, default="🧹")
+    task_type = Column(String, default="simple")
+    schedule_time = Column(String, nullable=False)
+    deadline_time = Column(String, nullable=False)
+    status = Column(String, default="PENDING")  # PENDING | IN_PROGRESS | DONE | CANT_DO
+    cant_do_reason = Column(String, nullable=True)
+    started_at = Column(DateTime, nullable=True)
+    completed_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class TaskSubitem(Base):
+    __tablename__ = "task_subitems"
+    id = Column(Integer, primary_key=True, index=True)
+    instance_id = Column(Integer, nullable=False)
+    label = Column(String, nullable=False)
+    status = Column(String, default="PENDING")  # PENDING | DONE
+    completed_at = Column(DateTime, nullable=True)
+
+
+class TaskPhoto(Base):
+    __tablename__ = "task_photos"
+    id = Column(Integer, primary_key=True, index=True)
+    staff_id = Column(Integer, nullable=False)
+    instance_id = Column(Integer, nullable=True)
+    subitem_id = Column(Integer, nullable=True)
+    kind = Column(String, default="task")  # task | subitem | punch_in | cant_do
+    file_path = Column(String, nullable=False)
+    taken_at = Column(DateTime, default=datetime.utcnow)  # server-side timestamp
+
+
+class StaffAttendance(Base):
+    __tablename__ = "staff_attendance"
+    id = Column(Integer, primary_key=True, index=True)
+    staff_id = Column(Integer, nullable=False)
+    date = Column(String, nullable=False)
+    punched_in_at = Column(DateTime, default=datetime.utcnow)
+    photo_id = Column(Integer, nullable=True)

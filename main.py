@@ -1,0 +1,792 @@
+from fastapi import FastAPI, Depends, File, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
+from sqlalchemy.orm import Session
+from pydantic import BaseModel
+from database import engine, SessionLocal
+from models import (Base, Ticket, Technician, Notification, Student, AttendanceRecord,
+                    Organization, Property, Warden, Staff, TaskTemplate, TaskInstance,
+                    TaskSubitem, TaskPhoto, StaffAttendance)
+from llm_extractor import extract_complaint_details, analyze_feedback
+from notifications import send_notification
+from datetime import datetime, date
+import os
+import json
+import uuid
+
+Base.metadata.create_all(bind=engine)
+
+UPLOAD_DIR = os.path.join("uploads", "task_photos")
+os.makedirs(UPLOAD_DIR, exist_ok=True)
+
+app = FastAPI()
+
+app.mount("/uploads", StaticFiles(directory="uploads"), name="uploads")
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+def get_db():
+    db = SessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()
+
+
+# ================= PYDANTIC MODELS =================
+class OrganizationCreate(BaseModel):
+    name: str
+
+class PropertyCreate(BaseModel):
+    organization_id: int
+    name: str
+
+class TicketCreate(BaseModel):
+    property_id: int
+    room_number: str
+    category: str | None = None
+    priority: str = "MEDIUM"
+    description: str | None = None
+
+class TechnicianCreate(BaseModel):
+    organization_id: int
+    name: str
+    expertise: str
+    phone: str | None = None
+
+class StatusUpdate(BaseModel):
+    status: str
+
+class FeedbackInput(BaseModel):
+    feedback: str
+
+class VisitTimeProposal(BaseModel):
+    visit_time: str
+
+class StudentCreate(BaseModel):
+    property_id: int
+    name: str
+    room_number: str
+
+class WardenCreate(BaseModel):
+    property_id: int
+    name: str
+    phone: str | None = None
+
+class RollCallInput(BaseModel):
+    date: str
+    present_student_ids: list[int]
+
+class LateArrivalUpdate(BaseModel):
+    arrival_time: str
+
+
+# ================= HELPERS =================
+def assign_technician(category: str, property_id: int, db: Session, exclude_ids: list[int] = None):
+    if not category:
+        return None
+    prop = db.query(Property).filter(Property.id == property_id).first()
+    if not prop:
+        return None
+    exclude_ids = exclude_ids or []
+    query = db.query(Technician).filter(
+        Technician.organization_id == prop.organization_id,
+        Technician.expertise.ilike(category)
+    )
+    if exclude_ids:
+        query = query.filter(~Technician.id.in_(exclude_ids))
+    technician = query.first()
+    return technician.id if technician else None
+
+
+# ================= ORGANIZATIONS / PROPERTIES =================
+@app.post("/organizations")
+def create_organization(org: OrganizationCreate, db: Session = Depends(get_db)):
+    db_org = Organization(**org.dict())
+    db.add(db_org)
+    db.commit()
+    db.refresh(db_org)
+    return db_org
+
+@app.get("/organizations")
+def list_organizations(db: Session = Depends(get_db)):
+    return db.query(Organization).all()
+
+@app.post("/properties")
+def create_property(prop: PropertyCreate, db: Session = Depends(get_db)):
+    db_prop = Property(**prop.dict())
+    db.add(db_prop)
+    db.commit()
+    db.refresh(db_prop)
+    return db_prop
+
+@app.get("/organizations/{org_id}/properties")
+def list_properties(org_id: int, db: Session = Depends(get_db)):
+    return db.query(Property).filter(Property.organization_id == org_id).all()
+
+
+# ================= TICKETS =================
+@app.post("/tickets")
+def create_ticket(ticket: TicketCreate, db: Session = Depends(get_db)):
+    ticket_data = ticket.dict()
+
+    if not ticket_data.get("category") and ticket_data.get("description"):
+        extracted = extract_complaint_details(ticket_data["description"])
+        ticket_data["category"] = extracted.get("category")
+        ticket_data["priority"] = extracted.get("priority", "MEDIUM")
+
+    db_ticket = Ticket(**ticket_data)
+    technician_id = assign_technician(db_ticket.category, db_ticket.property_id, db)
+    db_ticket.technician_id = technician_id
+
+    db_ticket.status = "UNASSIGNED_ESCALATE" if technician_id is None else "PENDING_ACCEPTANCE"
+
+    db.add(db_ticket)
+    db.commit()
+    db.refresh(db_ticket)
+
+    if technician_id:
+        technician = db.query(Technician).filter(Technician.id == technician_id).first()
+        send_notification(
+            recipient=technician.phone,
+            message=f"New ticket #{db_ticket.id}: {db_ticket.category} issue in room {db_ticket.room_number} - {db_ticket.description}"
+        )
+    else:
+        send_notification(
+            recipient="management",
+            message=f"ESCALATION: Ticket #{db_ticket.id} has no matching technician for category '{db_ticket.category}' - room {db_ticket.room_number}"
+        )
+
+    return db_ticket
+
+
+@app.get("/tickets")
+def list_tickets(property_id: int, db: Session = Depends(get_db)):
+    return db.query(Ticket).filter(Ticket.property_id == property_id).all()
+
+
+@app.get("/organizations/{org_id}/tickets")
+def get_org_tickets(org_id: int, db: Session = Depends(get_db)):
+    properties = db.query(Property).filter(Property.organization_id == org_id).all()
+    property_ids = [p.id for p in properties]
+    property_lookup = {p.id: p.name for p in properties}
+
+    tickets = db.query(Ticket).filter(Ticket.property_id.in_(property_ids)).all()
+
+    result = []
+    for t in tickets:
+        row = {c.name: getattr(t, c.name) for c in t.__table__.columns}
+        row["property_name"] = property_lookup.get(t.property_id)
+        result.append(row)
+    return result
+
+
+@app.get("/tickets/{ticket_id}")
+def get_ticket(ticket_id: int, db: Session = Depends(get_db)):
+    return db.query(Ticket).filter(Ticket.id == ticket_id).first()
+
+
+@app.get("/tickets/escalated/all")
+def get_escalated_tickets(property_id: int, db: Session = Depends(get_db)):
+    return db.query(Ticket).filter(Ticket.property_id == property_id, Ticket.status == "UNASSIGNED_ESCALATE").all()
+
+
+@app.patch("/tickets/{ticket_id}/status")
+def update_ticket_status(ticket_id: int, update: StatusUpdate, db: Session = Depends(get_db)):
+    ticket = db.query(Ticket).filter(Ticket.id == ticket_id).first()
+    if not ticket:
+        return {"message": "Ticket not found"}
+    ticket.status = update.status
+    db.commit()
+    db.refresh(ticket)
+    if update.status == "RESOLVED":
+        send_notification(
+            recipient=ticket.room_number,
+            message=f"Your complaint (ticket #{ticket.id}) has been marked resolved. Please confirm if the issue is fixed."
+        )
+    return ticket
+
+
+@app.post("/tickets/{ticket_id}/accept")
+def accept_ticket(ticket_id: int, db: Session = Depends(get_db)):
+    ticket = db.query(Ticket).filter(Ticket.id == ticket_id).first()
+    if not ticket:
+        return {"message": "Ticket not found"}
+    ticket.status = "ASSIGNED"
+    db.commit()
+    db.refresh(ticket)
+    return ticket
+
+
+@app.post("/tickets/{ticket_id}/reject")
+def reject_ticket(ticket_id: int, db: Session = Depends(get_db)):
+    ticket = db.query(Ticket).filter(Ticket.id == ticket_id).first()
+    if not ticket:
+        return {"message": "Ticket not found"}
+
+    rejected_ids = [int(x) for x in ticket.rejected_technician_ids.split(",") if x]
+    if ticket.technician_id:
+        rejected_ids.append(ticket.technician_id)
+    ticket.rejected_technician_ids = ",".join(str(i) for i in rejected_ids)
+
+    new_technician_id = assign_technician(ticket.category, ticket.property_id, db, exclude_ids=rejected_ids)
+    ticket.technician_id = new_technician_id
+
+    if new_technician_id is None:
+        ticket.status = "UNASSIGNED_ESCALATE"
+        db.commit()
+        db.refresh(ticket)
+        send_notification(
+            recipient="management",
+            message=f"Ticket #{ticket.id} rejected by all available technicians in '{ticket.category}'. Needs manual assignment."
+        )
+    else:
+        ticket.status = "PENDING_ACCEPTANCE"
+        db.commit()
+        db.refresh(ticket)
+        new_tech = db.query(Technician).filter(Technician.id == new_technician_id).first()
+        send_notification(
+            recipient=new_tech.phone,
+            message=f"New ticket #{ticket.id}: {ticket.category} issue in room {ticket.room_number} - {ticket.description}"
+        )
+    return ticket
+
+
+@app.post("/tickets/{ticket_id}/propose-time")
+def propose_visit_time(ticket_id: int, proposal: VisitTimeProposal, db: Session = Depends(get_db)):
+    ticket = db.query(Ticket).filter(Ticket.id == ticket_id).first()
+    if not ticket:
+        return {"message": "Ticket not found"}
+    ticket.proposed_visit_time = proposal.visit_time
+    ticket.visit_time_status = "PROPOSED"
+    db.commit()
+    db.refresh(ticket)
+    send_notification(
+        recipient=ticket.room_number,
+        message=f"Technician proposed visiting at {proposal.visit_time} for ticket #{ticket.id}. Please confirm."
+    )
+    return ticket
+
+
+@app.post("/tickets/{ticket_id}/respond-time")
+def respond_visit_time(ticket_id: int, accept: bool, db: Session = Depends(get_db)):
+    ticket = db.query(Ticket).filter(Ticket.id == ticket_id).first()
+    if not ticket:
+        return {"message": "Ticket not found"}
+
+    if accept:
+        ticket.visit_time_status = "ACCEPTED"
+        db.commit()
+        db.refresh(ticket)
+        technician = db.query(Technician).filter(Technician.id == ticket.technician_id).first()
+        send_notification(
+            recipient=technician.phone if technician else "management",
+            message=f"Student accepted visit time {ticket.proposed_visit_time} for ticket #{ticket.id}."
+        )
+    else:
+        ticket.visit_time_reject_count = (ticket.visit_time_reject_count or 0) + 1
+        ticket.visit_time_status = "REJECTED"
+        ticket.proposed_visit_time = None
+
+        if ticket.visit_time_reject_count >= 2:
+            rejected_ids = [int(x) for x in ticket.rejected_technician_ids.split(",") if x]
+            if ticket.technician_id:
+                rejected_ids.append(ticket.technician_id)
+            ticket.rejected_technician_ids = ",".join(str(i) for i in rejected_ids)
+
+            new_technician_id = assign_technician(ticket.category, ticket.property_id, db, exclude_ids=rejected_ids)
+            ticket.technician_id = new_technician_id
+            ticket.visit_time_reject_count = 0
+            ticket.visit_time_status = None
+
+            if new_technician_id is None:
+                ticket.status = "UNASSIGNED_ESCALATE"
+                db.commit()
+                db.refresh(ticket)
+                send_notification(
+                    recipient="management",
+                    message=f"Ticket #{ticket.id}: student rejected 2 proposed times, no other technician available in '{ticket.category}'."
+                )
+            else:
+                ticket.status = "PENDING_ACCEPTANCE"
+                db.commit()
+                db.refresh(ticket)
+                new_tech = db.query(Technician).filter(Technician.id == new_technician_id).first()
+                send_notification(
+                    recipient=new_tech.phone,
+                    message=f"Reassigned ticket #{ticket.id}: previous technician's proposed times were rejected twice."
+                )
+        else:
+            db.commit()
+            db.refresh(ticket)
+            technician = db.query(Technician).filter(Technician.id == ticket.technician_id).first()
+            send_notification(
+                recipient=technician.phone if technician else "management",
+                message=f"Student rejected the proposed time for ticket #{ticket.id} (rejection {ticket.visit_time_reject_count}/2)."
+            )
+    return ticket
+
+
+@app.post("/tickets/{ticket_id}/feedback")
+def submit_feedback(ticket_id: int, feedback: FeedbackInput, db: Session = Depends(get_db)):
+    ticket = db.query(Ticket).filter(Ticket.id == ticket_id).first()
+    if not ticket:
+        return {"message": "Ticket not found"}
+
+    result = analyze_feedback(feedback.feedback)
+
+    if result["resolved"]:
+        ticket.status = "CLOSED"
+        db.commit()
+        db.refresh(ticket)
+        send_notification(
+            recipient="management",
+            message=f"Ticket #{ticket.id} confirmed resolved by student. Reason: {result['reason']}"
+        )
+    else:
+        ticket.status = "REOPENED"
+        db.commit()
+        db.refresh(ticket)
+        technician = db.query(Technician).filter(Technician.id == ticket.technician_id).first()
+        recipient = technician.phone if technician else "management"
+        send_notification(
+            recipient=recipient,
+            message=f"Ticket #{ticket.id} REOPENED - student says not resolved. Reason: {result['reason']}"
+        )
+    return ticket
+
+
+# ================= TECHNICIANS =================
+@app.post("/technicians")
+def create_technician(tech: TechnicianCreate, db: Session = Depends(get_db)):
+    db_tech = Technician(**tech.dict())
+    db.add(db_tech)
+    db.commit()
+    db.refresh(db_tech)
+    return db_tech
+
+@app.get("/technicians")
+def list_technicians(organization_id: int, db: Session = Depends(get_db)):
+    return db.query(Technician).filter(Technician.organization_id == organization_id).all()
+
+@app.delete("/technicians/{tech_id}")
+def delete_technician(tech_id: int, db: Session = Depends(get_db)):
+    tech = db.query(Technician).filter(Technician.id == tech_id).first()
+    if tech:
+        db.delete(tech)
+        db.commit()
+        return {"message": f"Technician {tech_id} deleted"}
+    return {"message": "Technician not found"}
+
+
+# ================= STUDENTS =================
+@app.post("/students")
+def create_student(student: StudentCreate, db: Session = Depends(get_db)):
+    db_student = Student(**student.dict())
+    db.add(db_student)
+    db.commit()
+    db.refresh(db_student)
+    return db_student
+
+@app.get("/students")
+def list_students(property_id: int, db: Session = Depends(get_db)):
+    return db.query(Student).filter(Student.property_id == property_id).all()
+
+@app.get("/students/{student_id}/tickets")
+def get_student_tickets(student_id: int, db: Session = Depends(get_db)):
+    student = db.query(Student).filter(Student.id == student_id).first()
+    if not student:
+        return []
+    return db.query(Ticket).filter(
+        Ticket.property_id == student.property_id,
+        Ticket.room_number == student.room_number
+    ).all()
+
+
+# ================= WARDENS =================
+@app.post("/wardens")
+def create_warden(warden: WardenCreate, db: Session = Depends(get_db)):
+    db_warden = Warden(**warden.dict())
+    db.add(db_warden)
+    db.commit()
+    db.refresh(db_warden)
+    return db_warden
+
+@app.get("/wardens")
+def list_wardens(property_id: int, db: Session = Depends(get_db)):
+    return db.query(Warden).filter(Warden.property_id == property_id).all()
+
+@app.delete("/wardens/{warden_id}")
+def delete_warden(warden_id: int, db: Session = Depends(get_db)):
+    warden = db.query(Warden).filter(Warden.id == warden_id).first()
+    if warden:
+        db.delete(warden)
+        db.commit()
+        return {"message": f"Warden {warden_id} deleted"}
+    return {"message": "Warden not found"}
+
+
+# ================= ATTENDANCE =================
+@app.post("/attendance/rollcall")
+def submit_rollcall(data: RollCallInput, property_id: int, db: Session = Depends(get_db)):
+    students = db.query(Student).filter(Student.property_id == property_id).all()
+    if not students:
+        return {"message": "No students found for this property"}
+    student_ids = [s.id for s in students]
+    existing = {r.student_id: r for r in db.query(AttendanceRecord).filter(
+        AttendanceRecord.student_id.in_(student_ids),
+        AttendanceRecord.date == data.date
+    ).all()}
+    for student in students:
+        status = "PRESENT" if student.id in data.present_student_ids else "ABSENT"
+        record = existing.get(student.id)
+        if record:
+            # Re-submitting a roll call updates records but never erases a LATE arrival
+            if record.status != "LATE":
+                record.status = status
+        else:
+            db.add(AttendanceRecord(student_id=student.id, date=data.date, status=status))
+    db.commit()
+    return {"message": f"Roll call recorded for {data.date}", "updated_existing": len(existing) > 0}
+
+@app.patch("/attendance/{record_id}/late-arrival")
+def mark_late_arrival(record_id: int, update: LateArrivalUpdate, db: Session = Depends(get_db)):
+    record = db.query(AttendanceRecord).filter(AttendanceRecord.id == record_id).first()
+    if not record:
+        return {"message": "Record not found"}
+    if record.status != "ABSENT":
+        return {"message": f"Record is already {record.status} - only ABSENT records can be marked late"}
+    record.status = "LATE"
+    record.arrival_time = update.arrival_time
+    db.commit()
+    db.refresh(record)
+    student = db.query(Student).filter(Student.id == record.student_id).first()
+    if student:
+        send_notification(
+            recipient="management",
+            message=f"Late arrival: {student.name} (room {student.room_number}) returned at {update.arrival_time} on {record.date}"
+        )
+    return record
+
+@app.get("/attendance/student/{student_id}")
+def get_student_attendance(student_id: int, db: Session = Depends(get_db)):
+    return db.query(AttendanceRecord).filter(AttendanceRecord.student_id == student_id).order_by(AttendanceRecord.date.desc()).all()
+
+@app.get("/attendance/student/{student_id}/summary")
+def get_student_attendance_summary(student_id: int, db: Session = Depends(get_db)):
+    records = db.query(AttendanceRecord).filter(AttendanceRecord.student_id == student_id).all()
+    total = len(records)
+    present = sum(1 for r in records if r.status == "PRESENT")
+    absent = sum(1 for r in records if r.status == "ABSENT")
+    late = sum(1 for r in records if r.status == "LATE")
+    percentage = round((present + late) / total * 100, 1) if total else 0
+    return {"total": total, "present": present, "absent": absent, "late": late, "attendance_percentage": percentage}
+
+@app.get("/attendance/property/{property_id}/{date}")
+def get_attendance_for_date(property_id: int, date: str, db: Session = Depends(get_db)):
+    student_ids = [s.id for s in db.query(Student).filter(Student.property_id == property_id).all()]
+    return db.query(AttendanceRecord).filter(AttendanceRecord.student_id.in_(student_ids), AttendanceRecord.date == date).all()
+
+
+# ================= NOTIFICATIONS =================
+@app.get("/notifications/{recipient}")
+def get_notifications(recipient: str, db: Session = Depends(get_db)):
+    return db.query(Notification).filter(Notification.recipient == recipient).order_by(Notification.created_at.desc()).all()
+
+@app.patch("/notifications/{notification_id}/read")
+def mark_read(notification_id: int, db: Session = Depends(get_db)):
+    notif = db.query(Notification).filter(Notification.id == notification_id).first()
+    if notif:
+        notif.is_read = "read"
+        db.commit()
+        db.refresh(notif)
+    return notif
+
+
+# ================= STAFF DUTY MODULE =================
+class StaffCreate(BaseModel):
+    organization_id: int
+    property_id: int
+    name: str
+    phone: str | None = None
+    duties: str = ""  # comma-separated
+
+class TaskTemplateCreate(BaseModel):
+    organization_id: int
+    property_id: int
+    title: str
+    icon: str = "🧹"
+    staff_ids: str  # comma-separated staff ids
+    task_type: str = "simple"  # simple | checklist | substeps
+    subitem_labels: list[str] = []
+    schedule_time: str  # "08:00"
+    deadline_time: str  # "08:30"
+    recurrence_type: str = "daily"  # daily | weekly | custom
+    recurrence_days: str = ""  # weekly: "0,1,2,3,4,5" (Mon=0); custom: "2026-07-20,..."
+    photo_required: str = "yes"
+    photo_count: int = 1
+    reminder_minutes: int = 15
+    escalate_mgmt_minutes: int = 30
+    escalate_admin_minutes: int = 120
+    urgent: str = "no"
+
+class CantDoInput(BaseModel):
+    reason: str
+
+
+# ---- Recurring task engine ----
+def template_runs_on(template, target: date) -> bool:
+    if template.recurrence_type == "daily":
+        return True
+    if template.recurrence_type == "weekly":
+        days = [int(x) for x in template.recurrence_days.split(",") if x.strip()]
+        return target.weekday() in days
+    if template.recurrence_type == "custom":
+        dates = [x.strip() for x in template.recurrence_days.split(",") if x.strip()]
+        return target.isoformat() in dates
+    return False
+
+
+def generate_instances_for_date(target: date, db: Session) -> int:
+    """Create task instances from active templates for a date. Idempotent."""
+    created = 0
+    templates = db.query(TaskTemplate).filter(TaskTemplate.active == "active").all()
+    for t in templates:
+        if not template_runs_on(t, target):
+            continue
+        staff_ids = [int(x) for x in t.staff_ids.split(",") if x.strip()]
+        for sid in staff_ids:
+            exists = db.query(TaskInstance).filter(
+                TaskInstance.template_id == t.id,
+                TaskInstance.staff_id == sid,
+                TaskInstance.date == target.isoformat()
+            ).first()
+            if exists:
+                continue
+            instance = TaskInstance(
+                template_id=t.id, staff_id=sid, property_id=t.property_id,
+                date=target.isoformat(), title=t.title, icon=t.icon,
+                task_type=t.task_type, schedule_time=t.schedule_time,
+                deadline_time=t.deadline_time
+            )
+            db.add(instance)
+            db.flush()
+            try:
+                labels = json.loads(t.subitem_labels or "[]")
+            except json.JSONDecodeError:
+                labels = []
+            for label in labels:
+                db.add(TaskSubitem(instance_id=instance.id, label=label))
+            created += 1
+    db.commit()
+    return created
+
+
+def generate_instances_job():
+    db = SessionLocal()
+    try:
+        generate_instances_for_date(date.today(), db)
+    finally:
+        db.close()
+
+
+@app.on_event("startup")
+def start_task_engine():
+    from apscheduler.schedulers.background import BackgroundScheduler
+    from apscheduler.triggers.cron import CronTrigger
+    generate_instances_job()  # generate today's instances on server start if missing
+    scheduler = BackgroundScheduler()
+    scheduler.add_job(generate_instances_job, CronTrigger(hour=0, minute=5))
+    scheduler.start()
+
+
+# ---- Staff ----
+@app.post("/staff")
+def create_staff(staff: StaffCreate, db: Session = Depends(get_db)):
+    db_staff = Staff(**staff.dict())
+    db.add(db_staff)
+    db.commit()
+    db.refresh(db_staff)
+    return db_staff
+
+@app.get("/staff")
+def list_staff(property_id: int | None = None, organization_id: int | None = None, db: Session = Depends(get_db)):
+    query = db.query(Staff)
+    if property_id is not None:
+        query = query.filter(Staff.property_id == property_id)
+    if organization_id is not None:
+        query = query.filter(Staff.organization_id == organization_id)
+    return query.all()
+
+@app.get("/staff/{staff_id}")
+def get_staff(staff_id: int, db: Session = Depends(get_db)):
+    return db.query(Staff).filter(Staff.id == staff_id).first()
+
+
+# ---- Task templates ----
+@app.post("/task-templates")
+def create_task_template(template: TaskTemplateCreate, db: Session = Depends(get_db)):
+    data = template.dict()
+    data["subitem_labels"] = json.dumps(data["subitem_labels"])
+    db_template = TaskTemplate(**data)
+    db.add(db_template)
+    db.commit()
+    db.refresh(db_template)
+    return db_template
+
+@app.get("/task-templates")
+def list_task_templates(property_id: int | None = None, organization_id: int | None = None, db: Session = Depends(get_db)):
+    query = db.query(TaskTemplate)
+    if property_id is not None:
+        query = query.filter(TaskTemplate.property_id == property_id)
+    if organization_id is not None:
+        query = query.filter(TaskTemplate.organization_id == organization_id)
+    return query.all()
+
+@app.post("/task-templates/{template_id}/pause")
+def pause_task_template(template_id: int, db: Session = Depends(get_db)):
+    template = db.query(TaskTemplate).filter(TaskTemplate.id == template_id).first()
+    if not template:
+        return {"message": "Template not found"}
+    template.active = "paused" if template.active == "active" else "active"
+    db.commit()
+    db.refresh(template)
+    return template
+
+@app.post("/task-templates/generate")
+def manual_generate(target_date: str | None = None, db: Session = Depends(get_db)):
+    target = date.fromisoformat(target_date) if target_date else date.today()
+    created = generate_instances_for_date(target, db)
+    return {"message": f"Generated {created} task instances for {target.isoformat()}"}
+
+
+# ---- Task instances / Today's Work feed ----
+def instance_to_dict(instance, db: Session) -> dict:
+    row = {c.name: getattr(instance, c.name) for c in instance.__table__.columns}
+    template = db.query(TaskTemplate).filter(TaskTemplate.id == instance.template_id).first()
+    row["photo_required"] = template.photo_required if template else "yes"
+    row["photo_count"] = template.photo_count if template else 1
+    row["urgent"] = template.urgent if template else "no"
+    row["subitems"] = [
+        {c.name: getattr(s, c.name) for c in s.__table__.columns}
+        for s in db.query(TaskSubitem).filter(TaskSubitem.instance_id == instance.id).all()
+    ]
+    row["photos"] = [
+        {c.name: getattr(p, c.name) for c in p.__table__.columns}
+        for p in db.query(TaskPhoto).filter(TaskPhoto.instance_id == instance.id).all()
+    ]
+    return row
+
+@app.get("/staff/{staff_id}/tasks")
+def get_staff_tasks(staff_id: int, date: str, db: Session = Depends(get_db)):
+    instances = db.query(TaskInstance).filter(
+        TaskInstance.staff_id == staff_id, TaskInstance.date == date
+    ).order_by(TaskInstance.schedule_time).all()
+    return [instance_to_dict(i, db) for i in instances]
+
+@app.post("/task-instances/{instance_id}/start")
+def start_task(instance_id: int, db: Session = Depends(get_db)):
+    instance = db.query(TaskInstance).filter(TaskInstance.id == instance_id).first()
+    if not instance:
+        return {"message": "Task not found"}
+    instance.status = "IN_PROGRESS"
+    instance.started_at = datetime.utcnow()
+    db.commit()
+    db.refresh(instance)
+    return instance
+
+@app.post("/task-instances/{instance_id}/complete")
+def complete_task(instance_id: int, db: Session = Depends(get_db)):
+    instance = db.query(TaskInstance).filter(TaskInstance.id == instance_id).first()
+    if not instance:
+        return {"message": "Task not found"}
+    template = db.query(TaskTemplate).filter(TaskTemplate.id == instance.template_id).first()
+    if template and template.photo_required == "yes":
+        photo_count = db.query(TaskPhoto).filter(TaskPhoto.instance_id == instance_id).count()
+        if photo_count < (template.photo_count or 1):
+            return {"message": f"Photo proof required ({photo_count}/{template.photo_count or 1} uploaded)"}
+    if instance.task_type in ("checklist", "substeps"):
+        pending = db.query(TaskSubitem).filter(
+            TaskSubitem.instance_id == instance_id, TaskSubitem.status != "DONE"
+        ).count()
+        if pending:
+            return {"message": f"{pending} items still pending"}
+    instance.status = "DONE"
+    instance.completed_at = datetime.utcnow()
+    db.commit()
+    db.refresh(instance)
+    return instance
+
+@app.post("/task-instances/{instance_id}/cant-do")
+def cant_do_task(instance_id: int, data: CantDoInput, db: Session = Depends(get_db)):
+    instance = db.query(TaskInstance).filter(TaskInstance.id == instance_id).first()
+    if not instance:
+        return {"message": "Task not found"}
+    instance.status = "CANT_DO"
+    instance.cant_do_reason = data.reason
+    instance.completed_at = datetime.utcnow()
+    db.commit()
+    db.refresh(instance)
+    send_notification(
+        recipient="management",
+        message=f"CAN'T DO: {instance.title} on {instance.date} - reason: {data.reason}"
+    )
+    return instance
+
+
+# ---- Photos (camera capture only; server stamps the time) ----
+@app.post("/photos")
+async def upload_photo(
+    staff_id: int,
+    file: UploadFile = File(...),
+    instance_id: int | None = None,
+    subitem_id: int | None = None,
+    kind: str = "task",
+    db: Session = Depends(get_db)
+):
+    ext = os.path.splitext(file.filename or "")[1] or ".jpg"
+    filename = f"{uuid.uuid4().hex}{ext}"
+    with open(os.path.join(UPLOAD_DIR, filename), "wb") as f:
+        f.write(await file.read())
+    photo = TaskPhoto(
+        staff_id=staff_id, instance_id=instance_id, subitem_id=subitem_id,
+        kind=kind, file_path=f"uploads/task_photos/{filename}"
+    )
+    db.add(photo)
+    if subitem_id is not None:
+        subitem = db.query(TaskSubitem).filter(TaskSubitem.id == subitem_id).first()
+        if subitem:
+            subitem.status = "DONE"
+            subitem.completed_at = datetime.utcnow()
+    db.commit()
+    db.refresh(photo)
+    return photo
+
+
+# ---- Selfie punch-in (staff attendance) ----
+@app.post("/staff/{staff_id}/punch-in")
+async def punch_in(staff_id: int, file: UploadFile = File(...), db: Session = Depends(get_db)):
+    ext = os.path.splitext(file.filename or "")[1] or ".jpg"
+    filename = f"punch_{uuid.uuid4().hex}{ext}"
+    with open(os.path.join(UPLOAD_DIR, filename), "wb") as f:
+        f.write(await file.read())
+    photo = TaskPhoto(staff_id=staff_id, kind="punch_in", file_path=f"uploads/task_photos/{filename}")
+    db.add(photo)
+    db.flush()
+    record = StaffAttendance(staff_id=staff_id, date=date.today().isoformat(), photo_id=photo.id)
+    db.add(record)
+    db.commit()
+    db.refresh(record)
+    return record
+
+@app.get("/staff/{staff_id}/punch-in")
+def get_punch_in(staff_id: int, date: str, db: Session = Depends(get_db)):
+    record = db.query(StaffAttendance).filter(
+        StaffAttendance.staff_id == staff_id, StaffAttendance.date == date
+    ).first()
+    return record or {"message": "Not punched in"}

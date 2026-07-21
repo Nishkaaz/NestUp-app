@@ -1,0 +1,702 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Staff Portal</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&family=IBM+Plex+Mono:wght@500;600&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --bg: #12161f; --surface: #1a202c; --surface-2: #212838; --line: #2a3244;
+    --text: #e7eaf1; --text-dim: #8b93a7;
+    --accent: #2dd4bf; --accent-dim: #1a4a45;
+    --amber: #f0b429; --amber-dim: #3d3218;
+    --rose: #f0577a; --rose-dim: #3d1e28;
+    --green: #34d399; --green-dim: #14332a;
+    --violet: #a78bfa; --violet-dim: #2c2645;
+  }
+  *{ box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html,body{ margin:0; padding:0; }
+  body{ background: var(--bg); color: var(--text); font-family:'Inter',sans-serif; -webkit-font-smoothing:antialiased; font-size:16px; }
+  h1,h2,h3,.brand{ font-family:'Space Grotesk', sans-serif; }
+  .mono{ font-family:'IBM Plex Mono', monospace; }
+
+  .app{ max-width:480px; margin:0 auto; min-height:100vh; display:flex; flex-direction:column; border-left:1px solid var(--line); border-right:1px solid var(--line); }
+
+  /* ---------- big touch controls ---------- */
+  .btn{ display:flex; align-items:center; justify-content:center; gap:10px; width:100%; min-height:60px;
+        border:none; border-radius:14px; font-family:'Space Grotesk',sans-serif; font-size:18px; font-weight:600;
+        cursor:pointer; transition:.15s; padding:12px 16px; }
+  .btn:active{ transform:scale(.97); }
+  .btn-primary{ background:var(--accent); color:#0b1514; }
+  .btn-green{ background:var(--green); color:#07130e; }
+  .btn-ghost{ background:var(--surface-2); color:var(--text); border:1px solid var(--line); }
+  .btn-danger{ background:var(--rose-dim); color:var(--rose); border:1px solid var(--rose); }
+  .btn[disabled]{ opacity:.45; pointer-events:none; }
+  .btn.small{ min-height:44px; font-size:14px; width:auto; padding:8px 16px; border-radius:10px; }
+
+  .big-select{ width:100%; min-height:60px; background:var(--surface-2); color:var(--text); border:1px solid var(--line);
+               border-radius:14px; font-family:'Inter',sans-serif; font-size:17px; font-weight:600; padding:0 16px; appearance:none;
+               background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='%238b93a7'><path d='M2 5l6 6 6-6'/></svg>");
+               background-repeat:no-repeat; background-position:right 16px center; }
+
+  /* ---------- login gate ---------- */
+  #loginView{ flex:1; display:flex; flex-direction:column; justify-content:center; padding:28px 22px; gap:18px; }
+  .gate-eyebrow{ color: var(--accent); font-size:13px; letter-spacing:2px; text-transform:uppercase; font-weight:600; }
+  .gate-title{ font-size:34px; font-weight:700; margin:0; }
+  .gate-sub{ color:var(--text-dim); font-size:15px; margin:0 0 8px; }
+  .step-label{ font-size:13px; color:var(--text-dim); font-weight:600; margin-bottom:-10px; }
+
+  /* ---------- header ---------- */
+  #mainView{ display:none; flex:1; flex-direction:column; }
+  .hdr{ padding:16px 16px 12px; border-bottom:1px solid var(--line); background:var(--surface); position:sticky; top:0; z-index:10; }
+  .hdr-row{ display:flex; align-items:center; gap:10px; }
+  .hdr-name{ font-family:'Space Grotesk'; font-size:20px; font-weight:700; flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .icon-btn{ min-width:48px; min-height:48px; border-radius:12px; background:var(--surface-2); border:1px solid var(--line);
+             color:var(--text); font-size:15px; font-weight:700; font-family:'Space Grotesk'; cursor:pointer; padding:0 12px; }
+  .duty-chips{ display:flex; flex-wrap:wrap; gap:6px; margin-top:10px; }
+  .chip{ background:var(--surface-2); border:1px solid var(--line); border-radius:999px; padding:5px 12px; font-size:13px; color:var(--text-dim); }
+  .punch-area{ margin-top:12px; }
+  .punched{ display:flex; align-items:center; gap:8px; background:var(--green-dim); border:1px solid var(--green); color:var(--green);
+            border-radius:12px; padding:12px 16px; font-weight:600; font-size:15px; }
+
+  /* ---------- feed ---------- */
+  .feed-head{ display:flex; align-items:center; justify-content:space-between; padding:16px 16px 6px; }
+  .feed-title{ font-family:'Space Grotesk'; font-size:18px; font-weight:700; }
+  .feed-date{ font-size:12px; color:var(--text-dim); font-family:'IBM Plex Mono'; }
+  #feedList{ padding:8px 14px 40px; display:flex; flex-direction:column; gap:12px; }
+
+  .task-card{ background:var(--surface); border:1.5px solid var(--line); border-radius:16px; padding:16px; }
+  .task-card.st-PENDING{ border-color:var(--rose); }
+  .task-card.st-PENDING.overdue{ animation: pulseRed 1.4s ease-in-out infinite; }
+  @keyframes pulseRed{ 0%,100%{ box-shadow:0 0 0 0 rgba(240,87,122,.0); border-color:var(--rose);} 50%{ box-shadow:0 0 0 6px rgba(240,87,122,.18); border-color:#ff7d9c; } }
+  .task-card.st-IN_PROGRESS{ border-color:var(--amber); }
+  .task-card.st-DONE{ border-color:var(--green); opacity:.92; }
+  .task-card.st-CANT_DO{ border-color:var(--line); opacity:.6; }
+  .tc-top{ display:flex; align-items:center; gap:14px; }
+  .tc-icon{ width:56px; height:56px; border-radius:14px; background:var(--surface-2); display:flex; align-items:center; justify-content:center; font-size:28px; flex-shrink:0; }
+  .tc-main{ flex:1; min-width:0; }
+  .tc-title{ font-family:'Space Grotesk'; font-size:17px; font-weight:700; }
+  .tc-time{ font-size:13px; color:var(--text-dim); font-family:'IBM Plex Mono'; margin-top:3px; }
+  .tc-status{ font-size:22px; flex-shrink:0; }
+  .badge-urgent{ display:inline-block; background:var(--rose-dim); color:var(--rose); border:1px solid var(--rose); border-radius:8px;
+                 font-size:12px; font-weight:700; padding:3px 9px; margin-top:8px; }
+  .badge-overdue{ display:inline-block; background:var(--rose); color:#fff; border-radius:8px; font-size:12px; font-weight:700; padding:3px 9px; margin-top:8px; margin-left:6px; }
+  .tc-progress{ margin-top:10px; font-family:'IBM Plex Mono'; font-size:14px; color:var(--accent); font-weight:600; }
+  .tc-reason{ margin-top:10px; font-size:14px; color:var(--text-dim); background:var(--surface-2); border-radius:10px; padding:10px 12px; }
+  .tc-photos{ display:flex; gap:8px; margin-top:12px; flex-wrap:wrap; }
+  .tc-photo{ width:72px; }
+  .tc-photo img{ width:72px; height:72px; object-fit:cover; border-radius:10px; border:1px solid var(--line); display:block; }
+  .tc-photo span{ display:block; font-size:10.5px; color:var(--text-dim); font-family:'IBM Plex Mono'; margin-top:3px; text-align:center; }
+  .tc-actions{ display:flex; gap:10px; margin-top:14px; }
+  .tc-actions .btn{ flex:1; }
+
+  /* subitem tiles / steps */
+  .sub-panel{ margin-top:14px; border-top:1px dashed var(--line); padding-top:14px; }
+  .tile-grid{ display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+  .tile{ min-height:72px; border-radius:14px; border:1.5px solid var(--line); background:var(--surface-2); color:var(--text);
+         font-family:'Inter'; font-size:15px; font-weight:600; cursor:pointer; display:flex; align-items:center; justify-content:center;
+         text-align:center; padding:10px; gap:6px; }
+  .tile.done{ background:var(--green-dim); border-color:var(--green); color:var(--green); pointer-events:none; }
+  .tile.locked{ opacity:.4; pointer-events:none; }
+  .step-list{ display:flex; flex-direction:column; gap:10px; }
+  .step{ display:flex; align-items:center; gap:12px; min-height:64px; border-radius:14px; border:1.5px solid var(--line);
+         background:var(--surface-2); padding:12px 14px; font-size:16px; font-weight:600; cursor:pointer; }
+  .step .step-dot{ width:34px; height:34px; border-radius:50%; background:var(--surface); border:1.5px solid var(--line);
+                   display:flex; align-items:center; justify-content:center; font-size:16px; flex-shrink:0; }
+  .step.done{ border-color:var(--green); background:var(--green-dim); color:var(--green); pointer-events:none; }
+  .step.done .step-dot{ border-color:var(--green); }
+  .step.locked{ opacity:.4; pointer-events:none; }
+  .step.next{ border-color:var(--accent); }
+
+  /* ---------- empty state ---------- */
+  .empty{ text-align:center; padding:60px 20px; color:var(--text-dim); }
+  .empty .glyph{ font-size:40px; margin-bottom:10px; opacity:.5; }
+  .empty b{ display:block; color:var(--text); font-size:16px; font-family:'Space Grotesk'; }
+
+  /* ---------- modals ---------- */
+  .modal-backdrop{ display:none; position:fixed; inset:0; background:rgba(8,10,15,.82); z-index:50; align-items:center; justify-content:center; backdrop-filter: blur(3px); padding:16px; }
+  .modal-backdrop.active{ display:flex; }
+  .modal{ background:var(--surface); border:1px solid var(--line); border-radius:16px; padding:22px; width:100%; max-width:440px; }
+  .modal h3{ margin:0 0 16px; font-size:19px; }
+  .reason-chips{ display:flex; flex-direction:column; gap:10px; }
+  .reason-chip{ min-height:60px; border-radius:14px; border:1.5px solid var(--line); background:var(--surface-2); color:var(--text);
+                font-family:'Inter'; font-size:17px; font-weight:600; cursor:pointer; display:flex; align-items:center; padding:0 18px; gap:10px; }
+  .reason-chip:active{ border-color:var(--accent); }
+
+  /* ---------- camera ---------- */
+  #cameraModal .modal{ max-width:480px; padding:0; overflow:hidden; background:#000; border:none; }
+  .cam-stage{ position:relative; width:100%; aspect-ratio:3/4; background:#000; }
+  #camVideo{ width:100%; height:100%; object-fit:cover; display:block; }
+  .cam-title{ position:absolute; top:12px; left:12px; right:12px; text-align:center; font-family:'Space Grotesk'; font-weight:700;
+              font-size:16px; text-shadow:0 2px 8px rgba(0,0,0,.8); z-index:2; }
+  .cam-controls{ display:flex; align-items:center; justify-content:space-between; padding:16px 24px 22px; background:#000; }
+  #shutterBtn{ width:76px; height:76px; border-radius:50%; border:5px solid #fff; background:var(--accent); cursor:pointer; flex-shrink:0; }
+  #shutterBtn:active{ transform:scale(.92); }
+  #camClose{ min-width:60px; min-height:60px; border-radius:50%; background:rgba(255,255,255,.14); border:none; color:#fff; font-size:22px; cursor:pointer; }
+  .cam-spacer{ width:60px; }
+  .cam-error{ display:none; padding:60px 26px; text-align:center; color:var(--text); font-size:16px; line-height:1.6; }
+  .cam-error .glyph{ font-size:42px; display:block; margin-bottom:12px; }
+
+  /* ---------- toasts (same pattern as dashboard) ---------- */
+  .toast-wrap{ position:fixed; bottom:20px; left:50%; transform:translateX(-50%); z-index:99; display:flex; flex-direction:column; gap:8px; width:min(92vw,440px); }
+  .toast{ background:var(--surface-2); border:1px solid var(--line); border-left:3px solid var(--accent); padding:14px 16px; border-radius:10px;
+          font-size:15px; font-weight:500; box-shadow:0 8px 24px rgba(0,0,0,.4); animation: slideIn .2s ease; }
+  .toast.err{ border-left-color:var(--rose); }
+  @keyframes slideIn{ from{opacity:0; transform:translateY(14px);} to{opacity:1; transform:none;} }
+
+  ::-webkit-scrollbar{ width:8px; } ::-webkit-scrollbar-thumb{ background:var(--line); border-radius:6px; }
+</style>
+</head>
+<body>
+<div class="app">
+
+  <!-- ============ LOGIN GATE ============ -->
+  <div id="loginView">
+    <div>
+      <div class="gate-eyebrow" id="loginEyebrow"></div>
+      <h1 class="gate-title" id="loginTitle"></h1>
+      <p class="gate-sub" id="loginSub"></p>
+    </div>
+    <div class="step-label" id="lblOrg"></div>
+    <select class="big-select" id="orgSelect"></select>
+    <div class="step-label" id="lblProp"></div>
+    <select class="big-select" id="propSelect" disabled></select>
+    <div class="step-label" id="lblStaff"></div>
+    <select class="big-select" id="staffSelect" disabled></select>
+    <button class="btn btn-primary" id="loginBtn"></button>
+  </div>
+
+  <!-- ============ MAIN ============ -->
+  <div id="mainView">
+    <div class="hdr">
+      <div class="hdr-row">
+        <div class="hdr-name" id="headerName"></div>
+        <button class="icon-btn" id="langBtn">EN</button>
+        <button class="icon-btn" id="switchBtn" title="Switch user">⇄</button>
+      </div>
+      <div class="duty-chips" id="dutyChips"></div>
+      <div class="punch-area" id="punchArea"></div>
+    </div>
+    <div class="feed-head">
+      <div>
+        <div class="feed-title" id="feedTitle"></div>
+        <div class="feed-date" id="feedDate"></div>
+      </div>
+      <button class="icon-btn" id="refreshBtn" title="Refresh">⟳</button>
+    </div>
+    <div id="feedList"></div>
+  </div>
+</div>
+
+<!-- ============ REASON MODAL ============ -->
+<div class="modal-backdrop" id="reasonModal">
+  <div class="modal">
+    <h3 id="reasonTitle"></h3>
+    <div class="reason-chips" id="reasonChips"></div>
+    <div style="margin-top:16px;">
+      <button class="btn btn-ghost" id="reasonCancel"></button>
+    </div>
+  </div>
+</div>
+
+<!-- ============ CAMERA MODAL ============ -->
+<div class="modal-backdrop" id="cameraModal">
+  <div class="modal">
+    <div class="cam-stage" id="camStage">
+      <div class="cam-title" id="camTitle"></div>
+      <video id="camVideo" autoplay playsinline muted></video>
+    </div>
+    <div class="cam-error" id="camError"></div>
+    <div class="cam-controls">
+      <button id="camClose" title="Close">✕</button>
+      <button id="shutterBtn" title="Take photo"></button>
+      <div class="cam-spacer"></div>
+    </div>
+  </div>
+</div>
+<canvas id="camCanvas" style="display:none;"></canvas>
+
+<div class="toast-wrap" id="toastWrap"></div>
+
+<script>
+const API = "http://127.0.0.1:8080";
+
+/* ================= i18n ================= */
+const STR = {
+  en: {
+    eyebrow: "Staff Portal", loginTitle: "Today's Work", loginSub: "Pick your building and your name to start.",
+    lblOrg: "Organization", lblProp: "Building", lblStaff: "Your name", loginBtn: "Start",
+    feedTitle: "Today's Work", punchIn: "Punch In (Selfie)", punched: "Punched in",
+    start: "Start", photo: "Photo", done: "Done", cantDo: "Can't Do",
+    reasonTitle: "Why can't you do it?", cancel: "Cancel",
+    reasons: ["No water", "Need material", "Room locked", "Not well", "Other"],
+    empty: "No tasks for today", emptySub: "Enjoy your day!",
+    overdue: "OVERDUE", urgent: "URGENT",
+    camError: "Camera not available.\nPlease allow camera permission.",
+    takePhotoFor: "Take photo:",
+    toastSaved: "Photo saved", toastDone: "Task completed", toastCantDo: "Reported to management",
+    toastErr: "Something went wrong", toastNeedPhoto: "Photo needed first",
+    switchUser: "Switch user", progress: "done",
+  },
+  hi: {
+    eyebrow: "स्टाफ़ पोर्टल", loginTitle: "आज का काम", loginSub: "शुरू करने के लिए बिल्डिंग और अपना नाम चुनें।",
+    lblOrg: "संगठन", lblProp: "बिल्डिंग", lblStaff: "आपका नाम", loginBtn: "शुरू करें",
+    feedTitle: "आज का काम", punchIn: "हाज़िरी लगाएं (सेल्फ़ी)", punched: "हाज़िरी लग गई",
+    start: "शुरू", photo: "फ़ोटो", done: "पूरा", cantDo: "नहीं हो पाएगा",
+    reasonTitle: "क्यों नहीं हो पाएगा?", cancel: "रद्द करें",
+    reasons: ["पानी नहीं है", "सामान चाहिए", "कमरा बंद है", "तबीयत ठीक नहीं", "अन्य"],
+    empty: "आज कोई काम नहीं", emptySub: "आराम करें!",
+    overdue: "देरी हो गई", urgent: "ज़रूरी",
+    camError: "कैमरा उपलब्ध नहीं है।\nकृपया कैमरा की अनुमति दें।",
+    takePhotoFor: "फ़ोटो लें:",
+    toastSaved: "फ़ोटो सहेजी गई", toastDone: "काम पूरा हुआ", toastCantDo: "मैनेजमेंट को बता दिया",
+    toastErr: "कुछ गड़बड़ हो गई", toastNeedPhoto: "पहले फ़ोटो लें",
+    switchUser: "उपयोगकर्ता बदलें", progress: "पूरे",
+  }
+};
+let lang = localStorage.getItem("staffPortalLang") || "en";
+const t = k => STR[lang][k];
+
+function applyStaticLabels() {
+  document.getElementById("loginEyebrow").textContent = t("eyebrow");
+  document.getElementById("loginTitle").textContent = t("loginTitle");
+  document.getElementById("loginSub").textContent = t("loginSub");
+  document.getElementById("lblOrg").textContent = t("lblOrg");
+  document.getElementById("lblProp").textContent = t("lblProp");
+  document.getElementById("lblStaff").textContent = t("lblStaff");
+  document.getElementById("loginBtn").textContent = t("loginBtn");
+  document.getElementById("feedTitle").textContent = t("feedTitle");
+  document.getElementById("langBtn").textContent = lang === "en" ? "EN" : "हि";
+  document.getElementById("reasonTitle").textContent = t("reasonTitle");
+  document.getElementById("reasonCancel").textContent = t("cancel");
+  document.getElementById("switchBtn").title = t("switchUser");
+}
+
+/* ================= helpers ================= */
+function todayISO() {
+  const d = new Date();
+  return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+}
+function fmtTime(iso) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+function toast(msg, isErr) {
+  const el = document.createElement("div");
+  el.className = "toast" + (isErr ? " err" : "");
+  el.textContent = msg;
+  document.getElementById("toastWrap").appendChild(el);
+  setTimeout(() => el.remove(), 3200);
+}
+async function api(path, opts) {
+  const res = await fetch(API + path, opts);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.detail || res.statusText);
+  return data;
+}
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+/* ================= state ================= */
+let staff = null;           // logged-in staff record
+let tasks = [];             // today's feed
+let refreshTimer = null;
+
+/* ================= login gate ================= */
+const orgSelect = document.getElementById("orgSelect");
+const propSelect = document.getElementById("propSelect");
+const staffSelect = document.getElementById("staffSelect");
+
+function fillSelect(sel, items, labelFn) {
+  sel.innerHTML = "";
+  for (const it of items) {
+    const o = document.createElement("option");
+    o.value = it.id;
+    o.textContent = labelFn(it);
+    sel.appendChild(o);
+  }
+  sel.disabled = items.length === 0;
+}
+
+async function loadOrgs() {
+  const orgs = await api("/organizations");
+  fillSelect(orgSelect, orgs, o => o.name);
+  await loadProps();
+}
+async function loadProps() {
+  const orgId = orgSelect.value;
+  if (!orgId) { fillSelect(propSelect, [], x => x); fillSelect(staffSelect, [], x => x); return; }
+  const props = await api(`/organizations/${orgId}/properties`);
+  fillSelect(propSelect, props, p => p.name);
+  await loadStaff();
+}
+async function loadStaff() {
+  const propId = propSelect.value;
+  if (!propId) { fillSelect(staffSelect, [], x => x); return; }
+  const people = (await api(`/staff?property_id=${propId}`)).filter(s => s.active === "active");
+  fillSelect(staffSelect, people, s => s.name);
+}
+
+orgSelect.addEventListener("change", loadProps);
+propSelect.addEventListener("change", loadStaff);
+
+document.getElementById("loginBtn").addEventListener("click", async () => {
+  const id = staffSelect.value;
+  if (!id) return;
+  staff = await api(`/staff/${id}`);
+  localStorage.setItem("staffPortalUser", JSON.stringify(staff));
+  enterMain();
+});
+document.getElementById("switchBtn").addEventListener("click", () => {
+  localStorage.removeItem("staffPortalUser");
+  staff = null;
+  clearInterval(refreshTimer);
+  document.getElementById("mainView").style.display = "none";
+  document.getElementById("loginView").style.display = "flex";
+});
+document.getElementById("langBtn").addEventListener("click", () => {
+  lang = lang === "en" ? "hi" : "en";
+  localStorage.setItem("staffPortalLang", lang);
+  applyStaticLabels();
+  if (staff) { renderHeader(); renderFeed(); }
+});
+
+/* ================= main view ================= */
+async function enterMain() {
+  document.getElementById("loginView").style.display = "none";
+  document.getElementById("mainView").style.display = "flex";
+  applyStaticLabels();
+  renderHeader();
+  await renderPunchArea();
+  await loadFeed();
+  clearInterval(refreshTimer);
+  refreshTimer = setInterval(loadFeed, 60000);
+}
+
+function renderHeader() {
+  document.getElementById("headerName").textContent = staff.name;
+  const chips = document.getElementById("dutyChips");
+  chips.innerHTML = "";
+  for (const d of (staff.duties || "").split(",").map(x => x.trim()).filter(Boolean)) {
+    const c = document.createElement("span");
+    c.className = "chip";
+    c.textContent = d;
+    chips.appendChild(c);
+  }
+  document.getElementById("feedDate").textContent = new Date().toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" });
+}
+
+async function renderPunchArea() {
+  const area = document.getElementById("punchArea");
+  const rec = await api(`/staff/${staff.id}/punch-in?date=${todayISO()}`);
+  if (rec && rec.id) {
+    area.innerHTML = `<div class="punched">✅ ${esc(t("punched"))} · ${fmtTime(rec.punched_in_at)}</div>`;
+  } else {
+    area.innerHTML = `<button class="btn btn-green" id="punchBtn">🤳 ${esc(t("punchIn"))}</button>`;
+    document.getElementById("punchBtn").addEventListener("click", () => openCamera({ mode: "punch" }));
+  }
+}
+
+/* ================= feed ================= */
+async function loadFeed() {
+  if (!staff) return;
+  try {
+    tasks = await api(`/staff/${staff.id}/tasks?date=${todayISO()}`);
+    renderFeed();
+  } catch (e) { /* keep last render on transient error */ }
+}
+
+function isOverdue(task) {
+  if (task.status !== "PENDING" && task.status !== "IN_PROGRESS") return false;
+  const dl = new Date(task.date + "T" + task.deadline_time + ":00");
+  return new Date() > dl;
+}
+
+const STATUS_ICON = { PENDING: "🔴", IN_PROGRESS: "🟡", DONE: "🟢", CANT_DO: "⛔" };
+
+function renderFeed() {
+  const list = document.getElementById("feedList");
+  list.innerHTML = "";
+  if (!tasks.length) {
+    list.innerHTML = `<div class="empty"><div class="glyph">🌤️</div><b>${esc(t("empty"))}</b>${esc(t("emptySub"))}</div>`;
+    return;
+  }
+  for (const task of tasks) list.appendChild(renderCard(task));
+}
+
+function renderCard(task) {
+  const card = document.createElement("div");
+  card.className = `task-card st-${task.status}` + (isOverdue(task) ? " overdue" : "");
+
+  const doneSubs = (task.subitems || []).filter(s => s.status === "DONE").length;
+  const totalSubs = (task.subitems || []).length;
+  const photoCount = (task.photos || []).filter(p => p.kind === "task" || p.kind === "subitem").length;
+
+  let badges = "";
+  if (task.urgent === "yes") badges += `<span class="badge-urgent">⚡ ${esc(t("urgent"))}</span>`;
+  if (isOverdue(task)) badges += `<span class="badge-overdue">${esc(t("overdue"))}</span>`;
+
+  let progress = "";
+  if (totalSubs) progress = `<div class="tc-progress">${doneSubs}/${totalSubs} ${esc(t("progress"))}</div>`;
+  else if (task.photo_required === "yes" && task.status !== "DONE" && task.status !== "CANT_DO")
+    progress = `<div class="tc-progress">📷 ${photoCount}/${task.photo_count || 1}</div>`;
+
+  let photos = "";
+  if (task.photos && task.photos.length) {
+    photos = `<div class="tc-photos">` + task.photos.map(p =>
+      `<div class="tc-photo"><img src="${API}/${esc(p.file_path)}" alt=""><span>${fmtTime(p.taken_at)}</span></div>`
+    ).join("") + `</div>`;
+  }
+
+  let reason = "";
+  if (task.status === "CANT_DO" && task.cant_do_reason)
+    reason = `<div class="tc-reason">⛔ ${esc(task.cant_do_reason)}</div>`;
+
+  card.innerHTML = `
+    <div class="tc-top">
+      <div class="tc-icon">${esc(task.icon || "🧹")}</div>
+      <div class="tc-main">
+        <div class="tc-title">${esc(task.title)}</div>
+        <div class="tc-time">${esc(task.schedule_time)} → ${esc(task.deadline_time)}</div>
+        ${badges}
+      </div>
+      <div class="tc-status">${STATUS_ICON[task.status] || ""}</div>
+    </div>
+    ${progress}${reason}${photos}`;
+
+  if (task.status === "PENDING" || task.status === "IN_PROGRESS") {
+    if (task.task_type === "checklist") card.appendChild(renderChecklist(task));
+    else if (task.task_type === "substeps") card.appendChild(renderSteps(task));
+    card.appendChild(renderActions(task, photoCount, doneSubs, totalSubs));
+  }
+  return card;
+}
+
+function renderActions(task, photoCount, doneSubs, totalSubs) {
+  const row = document.createElement("div");
+  row.className = "tc-actions";
+
+  const needPhotos = task.photo_required === "yes" ? (task.photo_count || 1) : 0;
+  const photosOk = photoCount >= needPhotos;
+  const subsOk = totalSubs === 0 || doneSubs >= totalSubs;
+
+  if (task.status === "PENDING" && task.task_type === "simple") {
+    const b = document.createElement("button");
+    b.className = "btn btn-primary";
+    b.textContent = `▶ ${t("start")}`;
+    b.addEventListener("click", () => startTask(task));
+    row.appendChild(b);
+  }
+
+  if (task.task_type === "simple" && (task.status === "IN_PROGRESS" || needPhotos === 0)) {
+    if (task.photo_required === "yes" && !photosOk) {
+      const b = document.createElement("button");
+      b.className = "btn btn-primary";
+      b.textContent = `📷 ${t("photo")}`;
+      b.addEventListener("click", () => openCamera({ mode: "task", instanceId: task.id }));
+      row.appendChild(b);
+    }
+    const b = document.createElement("button");
+    b.className = "btn btn-green";
+    b.textContent = `✅ ${t("done")}`;
+    if (!photosOk) b.disabled = true;
+    b.addEventListener("click", () => completeTask(task));
+    row.appendChild(b);
+  }
+
+  if (task.task_type !== "simple") {
+    const b = document.createElement("button");
+    b.className = "btn btn-green";
+    b.textContent = `✅ ${t("done")}`;
+    if (!subsOk) b.disabled = true;
+    b.addEventListener("click", () => completeTask(task));
+    row.appendChild(b);
+  }
+
+  const cb = document.createElement("button");
+  cb.className = "btn btn-danger";
+  cb.textContent = `⛔ ${t("cantDo")}`;
+  cb.addEventListener("click", () => openReasonModal(task));
+  row.appendChild(cb);
+  return row;
+}
+
+function renderChecklist(task) {
+  const panel = document.createElement("div");
+  panel.className = "sub-panel";
+  const grid = document.createElement("div");
+  grid.className = "tile-grid";
+  for (const s of task.subitems) {
+    const tile = document.createElement("button");
+    tile.className = "tile" + (s.status === "DONE" ? " done" : "");
+    tile.textContent = (s.status === "DONE" ? "✅ " : "") + s.label;
+    tile.addEventListener("click", () => openCamera({ mode: "subitem", instanceId: task.id, subitemId: s.id }));
+    grid.appendChild(tile);
+  }
+  panel.appendChild(grid);
+  return panel;
+}
+
+function renderSteps(task) {
+  const panel = document.createElement("div");
+  panel.className = "sub-panel";
+  const list = document.createElement("div");
+  list.className = "step-list";
+  let prevDone = true;
+  for (const s of task.subitems) {
+    const step = document.createElement("button");
+    const isDone = s.status === "DONE";
+    step.className = "step" + (isDone ? " done" : prevDone ? " next" : " locked");
+    step.innerHTML = `<span class="step-dot">${isDone ? "✓" : ""}</span><span>${esc(s.label)}</span>`;
+    step.addEventListener("click", () => openCamera({ mode: "subitem", instanceId: task.id, subitemId: s.id }));
+    list.appendChild(step);
+    prevDone = isDone;
+  }
+  panel.appendChild(list);
+  return panel;
+}
+
+/* ================= task actions ================= */
+async function startTask(task) {
+  try {
+    await api(`/task-instances/${task.id}/start`, { method: "POST" });
+    await loadFeed();
+  } catch (e) { toast(t("toastErr"), true); }
+}
+async function completeTask(task) {
+  try {
+    const res = await api(`/task-instances/${task.id}/complete`, { method: "POST" });
+    if (res.message && !res.id) { toast(res.message, true); return; }
+    toast(t("toastDone"));
+    await loadFeed();
+  } catch (e) { toast(t("toastErr"), true); }
+}
+
+/* ================= can't do ================= */
+let cantDoTaskId = null;
+function openReasonModal(task) {
+  cantDoTaskId = task.id;
+  document.getElementById("reasonTitle").textContent = t("reasonTitle");
+  const box = document.getElementById("reasonChips");
+  box.innerHTML = "";
+  for (const r of t("reasons")) {
+    const chip = document.createElement("button");
+    chip.className = "reason-chip";
+    chip.textContent = r;
+    chip.addEventListener("click", () => {
+      document.getElementById("reasonModal").classList.remove("active");
+      openCamera({ mode: "cantdo", instanceId: cantDoTaskId, reason: r });
+    });
+    box.appendChild(chip);
+  }
+  document.getElementById("reasonModal").classList.add("active");
+}
+document.getElementById("reasonCancel").addEventListener("click", () => {
+  document.getElementById("reasonModal").classList.remove("active");
+});
+async function submitCantDo(instanceId, reason) {
+  try {
+    await api(`/task-instances/${instanceId}/cant-do`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ reason })
+    });
+    toast(t("toastCantDo"));
+    await loadFeed();
+  } catch (e) { toast(t("toastErr"), true); }
+}
+
+/* ================= camera (getUserMedia only — no file picker) ================= */
+let camStream = null;
+let camCtx = null;
+
+async function openCamera(ctx) {
+  camCtx = ctx;
+  const modal = document.getElementById("cameraModal");
+  document.getElementById("camError").style.display = "none";
+  document.getElementById("camTitle").textContent =
+    ctx.mode === "punch" ? `🤳 ${t("punchIn")}` : `📷 ${t("takePhotoFor")} ${ctx.reason || ""}`;
+  modal.classList.add("active");
+  try {
+    camStream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: ctx.mode === "punch" ? "user" : "environment" },
+      audio: false
+    });
+    document.getElementById("camVideo").srcObject = camStream;
+  } catch (e) {
+    document.getElementById("camError").textContent = t("camError");
+    document.getElementById("camError").style.display = "block";
+  }
+}
+
+function closeCamera() {
+  if (camStream) { camStream.getTracks().forEach(tr => tr.stop()); camStream = null; }
+  document.getElementById("cameraModal").classList.remove("active");
+  const ctx = camCtx; camCtx = null;
+  // in can't-do flow, closing the camera still submits the reason without a photo
+  if (ctx && ctx.mode === "cantdo") submitCantDo(ctx.instanceId, ctx.reason);
+}
+
+document.getElementById("camClose").addEventListener("click", closeCamera);
+
+document.getElementById("shutterBtn").addEventListener("click", () => {
+  const video = document.getElementById("camVideo");
+  if (!camStream || !video.videoWidth) return;
+  const canvas = document.getElementById("camCanvas");
+  canvas.width = video.videoWidth;
+  canvas.height = video.videoHeight;
+  canvas.getContext("2d").drawImage(video, 0, 0);
+  canvas.toBlob(async blob => {
+    if (!blob) return;
+    const ctx = camCtx;
+    camCtx = null;
+    if (camStream) { camStream.getTracks().forEach(tr => tr.stop()); camStream = null; }
+    document.getElementById("cameraModal").classList.remove("active");
+    await uploadCapture(blob, ctx);
+  }, "image/jpeg", 0.85);
+});
+
+async function uploadCapture(blob, ctx) {
+  try {
+    const fd = new FormData();
+    fd.append("file", blob, "capture.jpg");
+    if (ctx.mode === "punch") {
+      await fetch(`${API}/staff/${staff.id}/punch-in`, { method: "POST", body: fd });
+      toast(t("toastSaved"));
+      await renderPunchArea();
+      return;
+    }
+    // photo proof: mark task in progress first if needed
+    const task = tasks.find(x => x.id === ctx.instanceId);
+    if (task && task.status === "PENDING")
+      await api(`/task-instances/${ctx.instanceId}/start`, { method: "POST" });
+    let qs = `staff_id=${staff.id}&instance_id=${ctx.instanceId}`;
+    if (ctx.mode === "subitem") qs += `&subitem_id=${ctx.subitemId}&kind=subitem`;
+    if (ctx.mode === "cantdo") qs += "&kind=cant_do";
+    await fetch(`${API}/photos?${qs}`, { method: "POST", body: fd });
+    toast(t("toastSaved"));
+    if (ctx.mode === "cantdo") await submitCantDo(ctx.instanceId, ctx.reason);
+    else await loadFeed();
+  } catch (e) { toast(t("toastErr"), true); }
+}
+
+document.getElementById("refreshBtn").addEventListener("click", loadFeed);
+
+/* ================= boot ================= */
+(async function boot() {
+  applyStaticLabels();
+  const saved = localStorage.getItem("staffPortalUser");
+  if (saved) {
+    try {
+      staff = await api(`/staff/${JSON.parse(saved).id}`);
+      if (staff && staff.id) { enterMain(); return; }
+    } catch (e) { /* fall through to login */ }
+    localStorage.removeItem("staffPortalUser");
+  }
+  try { await loadOrgs(); } catch (e) { toast(t("toastErr"), true); }
+})();
+</script>
+</body>
+</html>

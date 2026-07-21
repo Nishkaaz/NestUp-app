@@ -1,0 +1,1395 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Hostel Ops</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&family=IBM+Plex+Mono:wght@500;600&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --bg: #12161f; --surface: #1a202c; --surface-2: #212838; --line: #2a3244;
+    --text: #e7eaf1; --text-dim: #8b93a7;
+    --accent: #2dd4bf; --accent-dim: #1a4a45;
+    --amber: #f0b429; --amber-dim: #3d3218;
+    --rose: #f0577a; --rose-dim: #3d1e28;
+    --green: #34d399; --green-dim: #14332a;
+    --violet: #a78bfa; --violet-dim: #2c2645;
+  }
+  *{ box-sizing: border-box; }
+  body{ margin:0; background: var(--bg); color: var(--text); font-family:'Inter',sans-serif; -webkit-font-smoothing:antialiased; }
+  h1,h2,h3,.brand,.tab,.stat-num,.role-title{ font-family:'Space Grotesk', sans-serif; }
+  .mono{ font-family:'IBM Plex Mono', monospace; }
+
+  #roleGate{ min-height:100vh; display:flex; align-items:center; justify-content:center; padding:20px; }
+  .gate-card{ max-width:960px; width:100%; }
+  .gate-eyebrow{ color: var(--accent); font-size:12px; letter-spacing:2px; text-transform:uppercase; font-weight:600; margin-bottom:10px; }
+  .gate-title{ font-size:32px; font-weight:700; margin:0 0 8px; }
+  .gate-sub{ color:var(--text-dim); font-size:14.5px; margin-bottom:34px; }
+  .role-grid{ display:grid; grid-template-columns: repeat(auto-fit,minmax(190px,1fr)); gap:14px; }
+  .role-card{ background: var(--surface); border:1px solid var(--line); border-radius:16px; padding:24px 20px; cursor:pointer; transition:.18s; text-align:left; }
+  .role-card:hover{ border-color: var(--accent); transform: translateY(-2px); }
+  .role-glyph{ width:40px; height:40px; border-radius:10px; display:flex; align-items:center; justify-content:center; font-size:18px; margin-bottom:16px; }
+  .role-card[data-role="student"] .role-glyph{ background: var(--accent-dim); color: var(--accent); }
+  .role-card[data-role="technician"] .role-glyph{ background: var(--amber-dim); color: var(--amber); }
+  .role-card[data-role="warden"] .role-glyph{ background: var(--green-dim); color: var(--green); }
+  .role-card[data-role="admin"] .role-glyph{ background: var(--violet-dim); color: var(--violet); }
+  .role-title{ font-size:17px; font-weight:600; margin-bottom:6px; }
+  .role-desc{ font-size:12.5px; color: var(--text-dim); line-height:1.5; }
+
+  .gate-login{ display:none; margin-top:22px; background:var(--surface); border:1px solid var(--line); border-radius:14px; padding:20px; max-width:460px; }
+  .gate-login.active{ display:block; }
+  .gate-login label{ display:block; font-size:12px; color:var(--text-dim); margin-bottom:8px; font-weight:600; }
+  .gate-login select, .gate-login input{ width:100%; margin-bottom:16px; }
+  .gate-login-row{ display:flex; gap:10px; align-items:flex-start; }
+  .gate-login-row input{ flex:1; margin-bottom:0; }
+  .gate-or{ font-size:11px; color:var(--text-dim); margin:-6px 0 10px; text-transform:uppercase; letter-spacing:.6px; }
+  .gate-create-row{ display:flex; gap:8px; margin-bottom:16px; }
+  .gate-create-row input{ flex:1; margin-bottom:0; }
+  .gate-back{ background:none; border:none; color:var(--text-dim); font-size:12.5px; cursor:pointer; margin-top:14px; }
+  .gate-back:hover{ color:var(--text); }
+
+  #app{ display:none; }
+  #app.active{ display:block; }
+  header{ display:flex; align-items:center; justify-content:space-between; padding:16px 28px; border-bottom:1px solid var(--line); background: linear-gradient(180deg,#151b26,#12161f); position:sticky; top:0; z-index:10; flex-wrap:wrap; gap:12px; }
+  .brand{ display:flex; align-items:center; gap:10px; font-weight:700; font-size:18px; }
+  .brand .dot{ width:10px; height:10px; border-radius:2px; background:var(--accent); transform:rotate(45deg); box-shadow:0 0 12px var(--accent); }
+  .brand small{ display:block; font-family:'Inter'; font-weight:400; color:var(--text-dim); font-size:11.5px; text-transform:uppercase; letter-spacing:.4px; margin-top:2px; }
+
+  nav{ display:flex; gap:4px; background:var(--surface); padding:4px; border-radius:10px; border:1px solid var(--line); flex-wrap:wrap; }
+  .tab{ padding:8px 16px; border-radius:7px; font-size:13.5px; font-weight:600; color:var(--text-dim); cursor:pointer; border:none; background:transparent; transition:.15s; }
+  .tab.active{ background:var(--surface-2); color:var(--text); box-shadow: inset 0 0 0 1px var(--line); }
+  .tab:hover:not(.active){ color:var(--text); }
+
+  .who{ display:flex; align-items:center; gap:10px; }
+  .who-pill{ display:flex; align-items:center; gap:8px; background:var(--surface); border:1px solid var(--line); padding:6px 12px 6px 6px; border-radius:20px; font-size:12.5px; }
+  .who-avatar{ width:22px; height:22px; border-radius:50%; background:var(--violet-dim); color:var(--violet); display:flex; align-items:center; justify-content:center; font-size:10px; font-weight:700; }
+  .switch-btn{ background:none; border:none; color:var(--text-dim); font-size:12px; cursor:pointer; text-decoration:underline; }
+  .switch-btn:hover{ color:var(--text); }
+
+  main{ max-width: 1180px; margin:0 auto; padding:26px 28px 80px; }
+  .view{ display:none; } .view.active{ display:block; animation: fadeIn .25s ease; }
+  @keyframes fadeIn{ from{opacity:0; transform:translateY(4px);} to{opacity:1; transform:none;} }
+
+  .stats{ display:grid; grid-template-columns: repeat(auto-fit,minmax(120px,1fr)); gap:12px; margin-bottom:22px; }
+  .stat{ background:var(--surface); border:1px solid var(--line); border-radius:12px; padding:14px 16px; }
+  .stat-num{ font-size:24px; font-weight:700; }
+  .stat-label{ font-size:11.5px; color:var(--text-dim); text-transform:uppercase; letter-spacing:.5px; margin-top:2px; }
+
+  .toolbar{ display:flex; justify-content:space-between; align-items:center; margin-bottom:16px; gap:12px; flex-wrap:wrap; }
+  .toolbar h2{ font-size:19px; margin:0; }
+  .toolbar-actions{ display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+
+  select, input, textarea{ background:var(--surface-2); border:1px solid var(--line); color:var(--text); padding:8px 11px; border-radius:8px; font-size:13px; font-family:inherit; }
+  select:focus, input:focus, textarea:focus{ outline:none; border-color:var(--accent); }
+  input[type="date"], input[type="time"]{ color-scheme:dark; }
+
+  button.btn{ background:var(--accent); color:#08211d; border:none; font-weight:700; font-size:13px; padding:9px 16px; border-radius:8px; cursor:pointer; transition:.15s; }
+  button.btn:hover{ filter:brightness(1.08); }
+  button.btn.ghost{ background:transparent; color:var(--text); border:1px solid var(--line); }
+  button.btn.ghost:hover{ border-color:var(--accent); color:var(--accent); }
+  button.btn.small{ padding:6px 11px; font-size:12px; }
+  button.btn.danger{ background:var(--rose); color:#2b0912; }
+  button.btn.warn{ background:var(--amber); color:#2b1e04; }
+
+  .card{ background:var(--surface); border:1px solid var(--line); border-radius:14px; padding:18px 20px; margin-bottom:14px; }
+  .ticket-id{ color:var(--text-dim); font-size:12px; }
+  .ticket-title{ font-size:15.5px; font-weight:600; margin:3px 0 6px; }
+  .meta-row{ display:flex; gap:8px; flex-wrap:wrap; margin-top:8px; }
+
+  .tag{ display:inline-flex; align-items:center; gap:6px; font-size:11px; font-weight:600; padding:4px 10px 4px 8px; letter-spacing:.3px; text-transform:uppercase;
+    clip-path: polygon(0 0, calc(100% - 7px) 0, 100% 50%, calc(100% - 7px) 100%, 0 100%); border-radius:2px 0 0 2px; }
+  .tag::before{ content:''; width:5px; height:5px; border-radius:50%; background:currentColor; }
+  .tag.status-NEW, .tag.status-PENDING_ACCEPTANCE{ background:var(--amber-dim); color:var(--amber); }
+  .tag.status-ASSIGNED, .tag.status-IN_PROGRESS{ background:var(--accent-dim); color:var(--accent); }
+  .tag.status-RESOLVED, .tag.status-CLOSED{ background:var(--green-dim); color:var(--green); }
+  .tag.status-REOPENED, .tag.status-UNASSIGNED_ESCALATE{ background:var(--rose-dim); color:var(--rose); }
+  .tag.att-PRESENT{ background:var(--green-dim); color:var(--green); }
+  .tag.att-ABSENT{ background:var(--rose-dim); color:var(--rose); }
+  .tag.att-LATE{ background:var(--amber-dim); color:var(--amber); }
+  .tag.cat{ background:var(--surface-2); color:var(--text-dim); clip-path:none; border-radius:6px; }
+  .tag.pri-high{ background:var(--rose-dim); color:var(--rose); clip-path:none; border-radius:6px; }
+  .tag.pri-medium{ background:var(--amber-dim); color:var(--amber); clip-path:none; border-radius:6px; }
+  .tag.pri-low{ background:var(--surface-2); color:var(--text-dim); clip-path:none; border-radius:6px; }
+
+  .desc{ color:var(--text-dim); font-size:13.5px; margin-top:10px; line-height:1.5; }
+  .tech-line{ font-size:12.5px; color:var(--text-dim); margin-top:8px; }
+  .tech-line b{ color:var(--text); }
+  .actions{ display:flex; gap:8px; margin-top:14px; flex-wrap:wrap; border-top:1px solid var(--line); padding-top:14px; }
+
+  .empty{ text-align:center; padding:60px 20px; color:var(--text-dim); }
+  .empty .glyph{ font-size:34px; margin-bottom:10px; opacity:.5; }
+  .empty b{ display:block; color:var(--text); font-size:15px; margin-bottom:4px; font-family:'Space Grotesk'; }
+
+  .tech-grid{ display:grid; grid-template-columns: repeat(auto-fill,minmax(220px,1fr)); gap:12px; }
+  .tech-card{ background:var(--surface); border:1px solid var(--line); border-radius:12px; padding:16px; }
+  .tech-avatar{ width:38px; height:38px; border-radius:9px; background:var(--violet-dim); color:var(--violet); display:flex; align-items:center; justify-content:center; font-weight:700; font-family:'Space Grotesk'; margin-bottom:10px; }
+  .tech-name{ font-weight:600; font-size:14.5px; }
+  .tech-exp{ font-size:12px; color:var(--accent); text-transform:capitalize; margin-top:2px; }
+  .tech-phone{ font-size:12px; color:var(--text-dim); margin-top:8px; font-family:'IBM Plex Mono'; }
+  .tech-card .actions{ margin-top:12px; padding-top:12px; }
+
+  .notif-item{ display:flex; gap:12px; padding:14px 16px; border-bottom:1px solid var(--line); align-items:flex-start; }
+  .notif-item:last-child{ border-bottom:none; }
+  .notif-item.unread{ background:rgba(45,212,191,0.04); }
+  .notif-dot{ width:8px; height:8px; border-radius:50%; margin-top:6px; flex-shrink:0; background:var(--accent); }
+  .notif-item:not(.unread) .notif-dot{ background:var(--line); }
+  .notif-msg{ font-size:13.5px; line-height:1.5; }
+  .notif-time{ font-size:11px; color:var(--text-dim); margin-top:4px; font-family:'IBM Plex Mono'; }
+
+  .list-row{ display:flex; align-items:center; justify-content:space-between; gap:12px; padding:13px 18px; border-bottom:1px solid var(--line); flex-wrap:wrap; }
+  .list-row:last-child{ border-bottom:none; }
+  .list-row .lr-main b{ font-size:14px; font-weight:600; }
+  .list-row .lr-sub{ font-size:12px; color:var(--text-dim); margin-top:2px; }
+  .list-row .lr-actions{ display:flex; gap:8px; align-items:center; }
+
+  .seg{ display:inline-flex; background:var(--surface-2); border:1px solid var(--line); border-radius:9px; padding:3px; gap:3px; }
+  .seg-btn{ border:none; background:transparent; color:var(--text-dim); font-family:inherit; font-size:12px; font-weight:600; padding:6px 14px; border-radius:6px; cursor:pointer; transition:.15s; }
+  .seg-btn.active.seg-present{ background:var(--green-dim); color:var(--green); box-shadow: inset 0 0 0 1px var(--green); }
+  .seg-btn.active.seg-absent{ background:var(--rose-dim); color:var(--rose); box-shadow: inset 0 0 0 1px var(--rose); }
+
+  .table{ width:100%; border-collapse:collapse; font-size:13px; }
+  .table th{ text-align:left; font-size:11px; text-transform:uppercase; letter-spacing:.5px; color:var(--text-dim); padding:10px 14px; border-bottom:1px solid var(--line); font-weight:600; }
+  .table td{ padding:11px 14px; border-bottom:1px solid var(--line); }
+  .table tr:last-child td{ border-bottom:none; }
+
+  .counts-row{ display:flex; gap:10px; flex-wrap:wrap; margin-bottom:14px; }
+  .count-chip{ background:var(--surface); border:1px solid var(--line); border-radius:9px; padding:7px 13px; font-size:12.5px; color:var(--text-dim); }
+  .count-chip b{ color:var(--text); font-family:'Space Grotesk'; margin-right:4px; }
+
+  .modal-backdrop{ display:none; position:fixed; inset:0; background:rgba(8,10,15,.7); z-index:50; align-items:center; justify-content:center; backdrop-filter: blur(3px); }
+  .modal-backdrop.active{ display:flex; }
+  .modal{ background:var(--surface); border:1px solid var(--line); border-radius:14px; padding:24px; width:420px; max-width:90vw; }
+  .modal h3{ margin:0 0 16px; font-size:16px; }
+  .field{ margin-bottom:14px; }
+  .field label{ display:block; font-size:12px; color:var(--text-dim); margin-bottom:6px; font-weight:600; }
+  .field input, .field select, .field textarea{ width:100%; }
+  .field textarea{ resize:vertical; min-height:70px; }
+  .field-hint{ font-size:11.5px; color:var(--text-dim); margin-top:6px; }
+  .modal-actions{ display:flex; justify-content:flex-end; gap:8px; margin-top:18px; }
+
+  ::-webkit-scrollbar{ width:9px; } ::-webkit-scrollbar-thumb{ background:var(--line); border-radius:6px; }
+  .toast-wrap{ position:fixed; bottom:20px; right:20px; z-index:99; display:flex; flex-direction:column; gap:8px; }
+  .toast{ background:var(--surface-2); border:1px solid var(--line); border-left:3px solid var(--accent); padding:12px 16px; border-radius:9px; font-size:13px; box-shadow:0 8px 24px rgba(0,0,0,.4); animation: slideIn .2s ease; max-width:360px; }
+  .toast.err{ border-left-color:var(--rose); }
+  @keyframes slideIn{ from{opacity:0; transform:translateX(20px);} to{opacity:1; transform:none;} }
+
+  .banner{ background: var(--surface); border:1px dashed var(--line); border-radius:12px; padding:16px 18px; font-size:13px; color:var(--text-dim); margin-bottom:20px; line-height:1.6; }
+  .banner b{ color: var(--text); }
+</style>
+</head>
+<body>
+
+<div id="roleGate">
+  <div class="gate-card">
+    <div class="gate-eyebrow">Hostel Ops · Multi-property operations</div>
+    <div class="gate-title">Who's signing in?</div>
+    <div class="gate-sub">Pick a role to see only what's relevant to you. No password needed yet — this is a working prototype.</div>
+
+    <div class="role-grid">
+      <div class="role-card" data-role="student">
+        <div class="role-glyph">&#9671;</div>
+        <div class="role-title">Student</div>
+        <div class="role-desc">File a complaint, track its status, confirm whether it's fixed, check your attendance.</div>
+      </div>
+      <div class="role-card" data-role="technician">
+        <div class="role-glyph">&#9672;</div>
+        <div class="role-title">Technician</div>
+        <div class="role-desc">See tickets assigned to you, accept or reject, propose visit times, mark work done.</div>
+      </div>
+      <div class="role-card" data-role="warden">
+        <div class="role-glyph">&#9673;</div>
+        <div class="role-title">Warden</div>
+        <div class="role-desc">Run the daily roll call, log late arrivals, browse attendance records for your building.</div>
+      </div>
+      <div class="role-card" data-role="admin">
+        <div class="role-glyph">&#9670;</div>
+        <div class="role-title">Admin</div>
+        <div class="role-desc">Full overview — every ticket, building, technician, warden, student and notification.</div>
+      </div>
+    </div>
+
+    <div class="gate-login" id="gateLogin"></div>
+  </div>
+</div>
+
+<div id="app">
+  <header>
+    <div class="brand"><span class="dot"></span> <div>Hostel Ops <small id="roleSmall">Operations Desk</small></div></div>
+    <nav id="tabNav"></nav>
+    <div class="who">
+      <div class="who-pill"><div class="who-avatar" id="whoAvatar">?</div> <span id="whoLabel">&mdash;</span></div>
+      <button class="switch-btn" id="switchRole">switch role</button>
+    </div>
+  </header>
+
+  <main>
+    <section class="view" id="view-student-complaints">
+      <div class="banner">Signed in as <b id="studentBannerLabel"></b>. You'll only see complaints filed from your room.</div>
+      <div class="toolbar">
+        <h2>My complaints</h2>
+        <div class="toolbar-actions">
+          <button class="btn" id="btnStudentNew">+ File a complaint</button>
+          <button class="btn ghost small" id="btnStudentRefresh">&#8635; Refresh</button>
+        </div>
+      </div>
+      <div id="studentTicketList"></div>
+    </section>
+
+    <section class="view" id="view-student-attendance">
+      <div class="toolbar">
+        <h2>My attendance</h2>
+        <button class="btn ghost small" id="btnStudentAttRefresh">&#8635; Refresh</button>
+      </div>
+      <div class="stats" id="attSummaryCards"></div>
+      <h2 style="font-size:16px; margin:6px 0 12px;">History</h2>
+      <div class="card" style="padding:0;" id="attHistoryList"></div>
+    </section>
+
+    <section class="view" id="view-technician">
+      <div class="banner">Signed in as <b id="techNameLabel"></b>. Showing tickets assigned to you across your organization's buildings.</div>
+      <div class="toolbar">
+        <h2>My tickets</h2>
+        <button class="btn ghost small" id="btnTechRefresh">&#8635; Refresh</button>
+      </div>
+      <div id="techTicketList"></div>
+
+      <div class="toolbar" style="margin-top:30px;">
+        <h2>My notifications</h2>
+      </div>
+      <div class="card" style="padding:0;" id="techNotifList"></div>
+    </section>
+
+    <section class="view" id="view-warden-rollcall">
+      <div class="toolbar">
+        <h2>Roll call</h2>
+        <div class="toolbar-actions">
+          <input type="date" id="rollDate">
+          <button class="btn ghost small" id="btnAllPresent">Select all present</button>
+          <button class="btn" id="btnRollSubmit">Submit roll call</button>
+        </div>
+      </div>
+      <div class="card" style="padding:0;" id="rollCallList"></div>
+    </section>
+
+    <section class="view" id="view-warden-late">
+      <div class="toolbar">
+        <h2>Late arrivals</h2>
+        <div class="toolbar-actions">
+          <input type="date" id="lateDate">
+          <button class="btn ghost small" id="btnLateRefresh">&#8635; Refresh</button>
+        </div>
+      </div>
+      <div class="card" style="padding:0;" id="lateList"></div>
+    </section>
+
+    <section class="view" id="view-warden-records">
+      <div class="toolbar">
+        <h2>Records</h2>
+        <div class="toolbar-actions">
+          <input type="date" id="recordsDate">
+          <button class="btn ghost small" id="btnRecordsRefresh">&#8635; Refresh</button>
+        </div>
+      </div>
+      <div class="counts-row" id="recordsCounts"></div>
+      <div class="card" style="padding:0; overflow-x:auto;" id="recordsTable"></div>
+    </section>
+
+    <section class="view" id="view-admin-tickets">
+      <div class="stats" id="statsRow"></div>
+      <div class="toolbar">
+        <h2>Tickets</h2>
+        <div class="toolbar-actions">
+          <select id="buildingFilter"><option value="">All buildings</option></select>
+          <select id="statusFilter">
+            <option value="">All statuses</option>
+            <option value="NEW">New</option>
+            <option value="PENDING_ACCEPTANCE">Pending acceptance</option>
+            <option value="ASSIGNED">Assigned</option>
+            <option value="IN_PROGRESS">In progress</option>
+            <option value="RESOLVED">Resolved</option>
+            <option value="REOPENED">Reopened</option>
+            <option value="CLOSED">Closed</option>
+            <option value="UNASSIGNED_ESCALATE">Escalated</option>
+          </select>
+          <button class="btn ghost small" id="btnRefreshTickets">&#8635; Refresh</button>
+        </div>
+      </div>
+      <div id="ticketList"></div>
+    </section>
+
+    <section class="view" id="view-admin-buildings">
+      <div class="toolbar">
+        <h2>Buildings</h2>
+        <div class="toolbar-actions">
+          <button class="btn" id="btnNewBuilding">+ Add building</button>
+          <button class="btn ghost small" id="btnRefreshBuildings">&#8635; Refresh</button>
+        </div>
+      </div>
+      <div class="card" style="padding:0;" id="buildingsList"></div>
+    </section>
+
+    <section class="view" id="view-admin-technicians">
+      <div class="toolbar">
+        <h2>Technicians</h2>
+        <div class="toolbar-actions">
+          <button class="btn" id="btnNewTech">+ Add technician</button>
+          <button class="btn ghost small" id="btnRefreshTech">&#8635; Refresh</button>
+        </div>
+      </div>
+      <div class="tech-grid" id="techGrid"></div>
+    </section>
+
+    <section class="view" id="view-admin-wardens">
+      <div class="toolbar">
+        <h2>Wardens</h2>
+        <div class="toolbar-actions">
+          <select id="wardenBuildingPicker"></select>
+          <button class="btn" id="btnNewWarden">+ Add warden</button>
+          <button class="btn ghost small" id="btnRefreshWardens">&#8635; Refresh</button>
+        </div>
+      </div>
+      <div class="card" style="padding:0;" id="wardenList"></div>
+    </section>
+
+    <section class="view" id="view-admin-students">
+      <div class="toolbar">
+        <h2>Students</h2>
+        <div class="toolbar-actions">
+          <select id="studentBuildingPicker"></select>
+          <button class="btn" id="btnNewStudent">+ Add student</button>
+          <button class="btn ghost small" id="btnRefreshStudents">&#8635; Refresh</button>
+        </div>
+      </div>
+      <div class="card" style="padding:0;" id="adminStudentList"></div>
+    </section>
+
+    <section class="view" id="view-admin-notifications">
+      <div class="toolbar">
+        <h2>Notifications</h2>
+        <div class="toolbar-actions">
+          <select id="recipientPicker"></select>
+          <button class="btn ghost small" id="btnRefreshNotif">&#8635; Refresh</button>
+        </div>
+      </div>
+      <div class="card" style="padding:0;" id="notifList"></div>
+    </section>
+  </main>
+</div>
+
+<div class="modal-backdrop" id="modalBackdrop"><div class="modal" id="modalBody"></div></div>
+<div class="toast-wrap" id="toastWrap"></div>
+
+<script>
+const API = "http://127.0.0.1:8080";
+const el = (s) => document.querySelector(s);
+const els = (s) => Array.from(document.querySelectorAll(s));
+
+let TECHNICIANS = [];          // technicians of the session's organization
+let TICKETS = [];              // tickets of the session's organization
+let PROPS = [];                // properties of the session's organization
+let SESSION = null;
+
+function esc(s){
+  return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+}
+
+function toast(msg, isErr=false){
+  const t = document.createElement('div');
+  t.className = 'toast' + (isErr ? ' err' : '');
+  t.textContent = msg;
+  el('#toastWrap').appendChild(t);
+  setTimeout(()=> t.remove(), 3500);
+}
+
+async function api(path, opts={}){
+  try{
+    const res = await fetch(API + path, { headers:{'Content-Type':'application/json'}, ...opts });
+    if(!res.ok){ throw new Error(await res.text() || res.statusText); }
+    return await res.json();
+  }catch(e){
+    toast('Request failed: ' + e.message, true);
+    throw e;
+  }
+}
+
+function statusLabel(s){ return (s||'').replaceAll('_',' '); }
+function techName(id){ const t = TECHNICIANS.find(x=>x.id===id); return t ? t.name : null; }
+function todayStr(){
+  const d = new Date();
+  return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0');
+}
+function nowHHMM(){
+  const d = new Date();
+  return String(d.getHours()).padStart(2,'0') + ':' + String(d.getMinutes()).padStart(2,'0');
+}
+function timeAgo(iso){
+  const d = new Date(iso + 'Z');
+  const diffMin = Math.round((Date.now()-d.getTime())/60000);
+  if(diffMin<1) return 'just now';
+  if(diffMin<60) return diffMin+'m ago';
+  const diffH = Math.round(diffMin/60);
+  if(diffH<24) return diffH+'h ago';
+  return Math.round(diffH/24)+'d ago';
+}
+
+function openModal(html){ el('#modalBody').innerHTML = html; el('#modalBackdrop').classList.add('active'); }
+function closeModal(){ el('#modalBackdrop').classList.remove('active'); }
+el('#modalBackdrop').addEventListener('click', e=>{ if(e.target.id==='modalBackdrop') closeModal(); });
+
+/* ================= ROLE GATE ================= */
+
+let pendingRole = null;
+const gateState = { orgs:[], props:[], people:[] };
+
+els('.role-card').forEach(card=>{
+  card.addEventListener('click', ()=>{
+    pendingRole = card.dataset.role;
+    renderGateLogin();
+  });
+});
+
+async function renderGateLogin(){
+  const box = el('#gateLogin');
+  box.classList.add('active');
+  gateState.orgs = []; gateState.props = []; gateState.people = [];
+
+  if(pendingRole === 'admin'){
+    box.innerHTML = `
+      <label>Organization</label>
+      <select id="gateOrg"><option value="">Loading…</option></select>
+      <div class="gate-or">or create a new organization</div>
+      <div class="gate-create-row">
+        <input type="text" id="gateNewOrg" placeholder="e.g. Kalash">
+        <button class="btn ghost small" id="gateCreateOrg">Create</button>
+      </div>
+      <label>Your name (any label)</label>
+      <div class="gate-login-row">
+        <input type="text" id="gateName" placeholder="e.g. Head office">
+        <button class="btn" id="gateContinue">Continue</button>
+      </div>
+      <button class="gate-back" id="gateBack">&larr; choose a different role</button>`;
+  } else if(pendingRole === 'technician'){
+    box.innerHTML = `
+      <label>Organization</label>
+      <select id="gateOrg"><option value="">Loading…</option></select>
+      <label>Your phone number</label>
+      <div class="gate-login-row">
+        <input type="text" id="gatePhone" placeholder="e.g. 9876500000">
+        <button class="btn" id="gateContinue">Continue</button>
+      </div>
+      <button class="gate-back" id="gateBack">&larr; choose a different role</button>`;
+  } else {
+    const who = pendingRole === 'student' ? 'student' : 'warden';
+    box.innerHTML = `
+      <label>Organization</label>
+      <select id="gateOrg"><option value="">Loading…</option></select>
+      <label>Property</label>
+      <select id="gateProp" disabled><option value="">Pick an organization first</option></select>
+      <label>Your name (${who})</label>
+      <select id="gatePerson" disabled><option value="">Pick a property first</option></select>
+      <div class="gate-login-row" style="justify-content:flex-end;">
+        <button class="btn" id="gateContinue">Continue</button>
+      </div>
+      <button class="gate-back" id="gateBack">&larr; choose a different role</button>`;
+  }
+
+  el('#gateBack').addEventListener('click', ()=>{ box.classList.remove('active'); box.innerHTML=''; pendingRole=null; });
+  box.onkeydown = (e)=>{
+    if(e.key === 'Enter' && e.target.tagName === 'INPUT'){
+      const btn = el('#gateContinue'); if(btn) btn.click();
+    }
+  };
+
+  // Populate organizations
+  try{
+    gateState.orgs = await api('/organizations');
+  }catch(e){ el('#gateOrg').innerHTML = '<option value="">Could not load</option>'; return; }
+  if(gateState.orgs.length === 0){
+    el('#gateOrg').innerHTML = '<option value="">— none yet —</option>';
+    if(pendingRole !== 'admin'){
+      toast('No organizations exist yet — sign in as Admin and create one first', true);
+    }
+  } else {
+    el('#gateOrg').innerHTML = gateState.orgs.map(o=>`<option value="${o.id}">${esc(o.name)}</option>`).join('');
+  }
+
+  if(pendingRole === 'admin'){
+    el('#gateCreateOrg').addEventListener('click', async ()=>{
+      const name = el('#gateNewOrg').value.trim();
+      if(!name){ toast('Enter an organization name first', true); return; }
+      const org = await api('/organizations', { method:'POST', body: JSON.stringify({ name }) });
+      toast('Organization "' + org.name + '" created');
+      gateState.orgs = await api('/organizations');
+      el('#gateOrg').innerHTML = gateState.orgs.map(o=>`<option value="${o.id}">${esc(o.name)}</option>`).join('');
+      el('#gateOrg').value = org.id;
+      el('#gateNewOrg').value = '';
+    });
+    el('#gateContinue').addEventListener('click', ()=>{
+      const orgId = Number(el('#gateOrg').value);
+      const name = el('#gateName').value.trim();
+      if(!orgId){ toast('Pick or create an organization first', true); return; }
+      if(!name){ toast('Enter a name label first', true); return; }
+      const org = gateState.orgs.find(o=>o.id===orgId);
+      SESSION = { role:'admin', orgId, orgName: org ? org.name : '', name };
+      enterApp();
+    });
+    el('#gateName').focus();
+    return;
+  }
+
+  if(gateState.orgs.length === 0) return;
+
+  if(pendingRole === 'technician'){
+    el('#gateContinue').addEventListener('click', async ()=>{
+      const orgId = Number(el('#gateOrg').value);
+      const phone = el('#gatePhone').value.trim();
+      if(!orgId){ toast('Pick an organization first', true); return; }
+      if(!phone){ toast('Enter your phone number first', true); return; }
+      const techs = await api('/technicians?organization_id=' + orgId);
+      if(techs.length === 0){ toast('No technicians registered in this organization yet', true); return; }
+      const tech = techs.find(t => t.phone === phone);
+      if(!tech){ toast('No technician found with that phone number in this organization', true); return; }
+      const org = gateState.orgs.find(o=>o.id===orgId);
+      SESSION = { role:'technician', orgId, orgName: org ? org.name : '', tech, name: tech.name };
+      enterApp();
+    });
+    el('#gatePhone').focus();
+    return;
+  }
+
+  // student / warden cascading pickers
+  const loadProps = async ()=>{
+    const orgId = Number(el('#gateOrg').value);
+    const propSel = el('#gateProp'), personSel = el('#gatePerson');
+    gateState.props = []; gateState.people = [];
+    personSel.innerHTML = '<option value="">Pick a property first</option>'; personSel.disabled = true;
+    if(!orgId){ propSel.innerHTML = '<option value="">Pick an organization first</option>'; propSel.disabled = true; return; }
+    gateState.props = await api('/organizations/' + orgId + '/properties');
+    if(gateState.props.length === 0){
+      propSel.innerHTML = '<option value="">— none —</option>'; propSel.disabled = true;
+      toast('This organization has no properties yet', true);
+      return;
+    }
+    propSel.innerHTML = gateState.props.map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join('');
+    propSel.disabled = false;
+    loadPeople();
+  };
+  const loadPeople = async ()=>{
+    const propId = Number(el('#gateProp').value);
+    const personSel = el('#gatePerson');
+    gateState.people = [];
+    if(!propId){ personSel.innerHTML = '<option value="">Pick a property first</option>'; personSel.disabled = true; return; }
+    const resource = pendingRole === 'student' ? 'students' : 'wardens';
+    gateState.people = await api('/' + resource + '?property_id=' + propId);
+    if(gateState.people.length === 0){
+      personSel.innerHTML = '<option value="">— none —</option>'; personSel.disabled = true;
+      toast('No ' + resource + ' registered in this property yet', true);
+      return;
+    }
+    personSel.innerHTML = gateState.people.map(p=>{
+      const sub = pendingRole === 'student' ? ' · Room ' + esc(p.room_number) : '';
+      return `<option value="${p.id}">${esc(p.name)}${sub}</option>`;
+    }).join('');
+    personSel.disabled = false;
+  };
+  el('#gateOrg').addEventListener('change', loadProps);
+  el('#gateProp').addEventListener('change', loadPeople);
+  el('#gateContinue').addEventListener('click', ()=>{
+    const orgId = Number(el('#gateOrg').value);
+    const propId = Number(el('#gateProp').value);
+    const personId = Number(el('#gatePerson').value);
+    if(!orgId || !propId || !personId){ toast('Complete all three picks first', true); return; }
+    const org = gateState.orgs.find(o=>o.id===orgId);
+    const prop = gateState.props.find(p=>p.id===propId);
+    const person = gateState.people.find(p=>p.id===personId);
+    const base = {
+      orgId, orgName: org ? org.name : '',
+      propertyId: propId, propertyName: prop ? prop.name : '',
+    };
+    if(pendingRole === 'student'){
+      SESSION = { ...base, role:'student', student: person, name: person.name };
+    } else {
+      SESSION = { ...base, role:'warden', warden: person, name: person.name };
+    }
+    enterApp();
+  });
+  loadProps();
+}
+
+el('#switchRole').addEventListener('click', ()=>{
+  SESSION = null;
+  el('#app').classList.remove('active');
+  el('#roleGate').style.display = 'flex';
+  const box = el('#gateLogin');
+  box.classList.remove('active'); box.innerHTML = '';
+  pendingRole = null;
+});
+
+/* ================= APP SHELL ================= */
+
+const TAB_CONFIG = {
+  student: [
+    { key:'student-complaints', label:'My complaints' },
+    { key:'student-attendance', label:'My attendance' },
+  ],
+  technician: [ { key:'technician', label:'My tickets' } ],
+  warden: [
+    { key:'warden-rollcall', label:'Roll call' },
+    { key:'warden-late', label:'Late arrivals' },
+    { key:'warden-records', label:'Records' },
+  ],
+  admin: [
+    { key:'admin-tickets', label:'Tickets' },
+    { key:'admin-buildings', label:'Buildings' },
+    { key:'admin-technicians', label:'Technicians' },
+    { key:'admin-wardens', label:'Wardens' },
+    { key:'admin-students', label:'Students' },
+    { key:'admin-notifications', label:'Notifications' },
+  ],
+};
+
+function enterApp(){
+  el('#roleGate').style.display = 'none';
+  el('#app').classList.add('active');
+
+  const tabs = TAB_CONFIG[SESSION.role];
+  el('#tabNav').innerHTML = tabs.map((t,i)=>`<button class="tab ${i===0?'active':''}" data-view="${t.key}">${t.label}</button>`).join('');
+  els('.tab').forEach(tab=>{
+    tab.addEventListener('click', ()=>{
+      els('.tab').forEach(t=>t.classList.remove('active'));
+      tab.classList.add('active');
+      els('.view').forEach(v=>v.classList.remove('active'));
+      el('#view-' + tab.dataset.view).classList.add('active');
+      routeLoad(tab.dataset.view);
+    });
+  });
+  els('.view').forEach(v=>v.classList.remove('active'));
+  el('#view-' + tabs[0].key).classList.add('active');
+
+  const roleLabels = { student:'Student portal', technician:'Technician portal', warden:'Warden portal', admin:'Admin — full overview' };
+  el('#roleSmall').textContent = roleLabels[SESSION.role];
+  el('#whoAvatar').textContent = (SESSION.name||'?').trim().slice(0,2).toUpperCase();
+
+  if(SESSION.role === 'student'){
+    el('#whoLabel').textContent = SESSION.student.name + ' · Room ' + SESSION.student.room_number;
+    el('#studentBannerLabel').textContent = SESSION.student.name + ' — Room ' + SESSION.student.room_number + ', ' + SESSION.propertyName + ' (' + SESSION.orgName + ')';
+  } else if(SESSION.role === 'technician'){
+    el('#whoLabel').textContent = SESSION.tech.name + ' · ' + SESSION.orgName;
+    el('#techNameLabel').textContent = SESSION.tech.name + ' (' + SESSION.orgName + ')';
+  } else if(SESSION.role === 'warden'){
+    el('#whoLabel').textContent = SESSION.warden.name + ' · ' + SESSION.propertyName;
+  } else {
+    el('#whoLabel').textContent = SESSION.name + ' · ' + SESSION.orgName;
+  }
+
+  routeLoad(tabs[0].key);
+}
+
+async function routeLoad(viewKey){
+  if(viewKey === 'student-complaints') return loadStudentTickets();
+  if(viewKey === 'student-attendance') return loadStudentAttendance();
+  if(viewKey === 'technician') return loadTechnicianView();
+  if(viewKey === 'warden-rollcall') return loadRollCall();
+  if(viewKey === 'warden-late') return loadLateArrivals();
+  if(viewKey === 'warden-records') return loadRecords();
+  if(viewKey === 'admin-tickets') return loadAdminTickets();
+  if(viewKey === 'admin-buildings') return loadBuildings();
+  if(viewKey === 'admin-technicians') return loadTechniciansData().then(renderTechGrid);
+  if(viewKey === 'admin-wardens') return loadWardensTab();
+  if(viewKey === 'admin-students') return loadStudentsTab();
+  if(viewKey === 'admin-notifications') return loadAdminNotifications();
+}
+
+/* ================= SHARED DATA ================= */
+
+async function loadTechniciansData(){
+  TECHNICIANS = await api('/technicians?organization_id=' + SESSION.orgId);
+  return TECHNICIANS;
+}
+async function loadOrgTickets(){
+  TICKETS = await api('/organizations/' + SESSION.orgId + '/tickets');
+  return TICKETS;
+}
+async function loadOrgProperties(){
+  PROPS = await api('/organizations/' + SESSION.orgId + '/properties');
+  return PROPS;
+}
+
+/* ================= TICKET CARDS & ACTIONS ================= */
+
+function ticketCardHtml(t, opts={}){
+  const pri = (t.priority||'medium').toLowerCase();
+  let actions = '';
+  if(opts.showFeedback && t.status === 'RESOLVED'){
+    actions += `<button class="btn small ghost" onclick="feedbackModal(${t.id})">Confirm if it's fixed</button>`;
+  }
+  if(opts.showRespondTime && t.visit_time_status === 'PROPOSED'){
+    actions += `<button class="btn small" onclick="respondTime(${t.id},true)">Accept visit time</button>
+                <button class="btn small danger" onclick="respondTime(${t.id},false)">Reject visit time</button>`;
+  }
+  if(opts.techActions){
+    if(t.status === 'PENDING_ACCEPTANCE'){
+      actions += `<button class="btn small" onclick="acceptTicket(${t.id})">Accept</button>
+                  <button class="btn small danger" onclick="rejectTicket(${t.id})">Reject</button>`;
+    }
+    if(t.status === 'ASSIGNED' || t.status === 'IN_PROGRESS' || t.status === 'REOPENED'){
+      actions += `<button class="btn small ghost" onclick="proposeTimeModal(${t.id})">Propose visit time</button>
+                  <button class="btn small warn" onclick="updateStatus(${t.id},'IN_PROGRESS')">Mark in progress</button>
+                  <button class="btn small" onclick="updateStatus(${t.id},'RESOLVED')">Mark resolved</button>`;
+    }
+  }
+  if(opts.adminActions){
+    if(t.status === 'PENDING_ACCEPTANCE'){
+      actions += `<button class="btn small" onclick="acceptTicket(${t.id})">Accept</button>
+                  <button class="btn small danger" onclick="rejectTicket(${t.id})">Reject</button>`;
+    }
+    if(t.status === 'ASSIGNED' || t.status === 'IN_PROGRESS' || t.status === 'REOPENED'){
+      actions += `<button class="btn small ghost" onclick="proposeTimeModal(${t.id})">Propose visit time</button>
+                  <button class="btn small warn" onclick="updateStatus(${t.id},'IN_PROGRESS')">Mark in progress</button>
+                  <button class="btn small" onclick="updateStatus(${t.id},'RESOLVED')">Mark resolved</button>`;
+    }
+    if(t.visit_time_status === 'PROPOSED'){
+      actions += `<button class="btn small" onclick="respondTime(${t.id},true)">Student: accept time</button>
+                  <button class="btn small danger" onclick="respondTime(${t.id},false)">Student: reject time</button>`;
+    }
+    if(t.status === 'RESOLVED'){
+      actions += `<button class="btn small ghost" onclick="feedbackModal(${t.id})">Submit student feedback</button>`;
+    }
+  }
+
+  return `
+    <div class="card">
+      <div class="ticket-id mono">TICKET #${t.id}${t.property_name ? ' · ' + esc(t.property_name).toUpperCase() : ''}</div>
+      <div class="ticket-title">Room ${esc(t.room_number)} &mdash; ${esc(t.category) || 'classifying&hellip;'}</div>
+      <div class="meta-row">
+        <span class="tag status-${t.status}">${statusLabel(t.status)}</span>
+        <span class="tag cat">${esc(t.category) || '&mdash;'}</span>
+        <span class="tag pri-${pri}">${pri} priority</span>
+      </div>
+      <div class="desc">${esc(t.description) || 'No description provided.'}</div>
+      <div class="tech-line">
+        Technician: <b>${esc(techName(t.technician_id)) || '&mdash; unassigned &mdash;'}</b>
+        ${t.proposed_visit_time ? ` &middot; Proposed visit: <b>${esc(t.proposed_visit_time)}</b> (${esc(t.visit_time_status)})` : ''}
+      </div>
+      ${actions ? `<div class="actions">${actions}</div>` : ''}
+    </div>
+  `;
+}
+
+async function acceptTicket(id){
+  await api(`/tickets/${id}/accept`, { method:'POST' });
+  toast(`Ticket #${id} accepted`);
+  refreshCurrent();
+}
+async function rejectTicket(id){
+  await api(`/tickets/${id}/reject`, { method:'POST' });
+  toast(`Ticket #${id} rejected — reassigning`);
+  refreshCurrent();
+}
+async function updateStatus(id, status){
+  await api(`/tickets/${id}/status`, { method:'PATCH', body: JSON.stringify({status}) });
+  toast(`Ticket #${id} marked ${statusLabel(status).toLowerCase()}`);
+  refreshCurrent();
+}
+function proposeTimeModal(id){
+  openModal(`
+    <h3>Propose a visit time — Ticket #${id}</h3>
+    <div class="field"><label>Visit time</label><input type="text" id="visitTimeInput" placeholder="e.g. 2026-07-18 10:00 AM"></div>
+    <div class="modal-actions">
+      <button class="btn ghost" onclick="closeModal()">Cancel</button>
+      <button class="btn" onclick="submitProposeTime(${id})">Send proposal</button>
+    </div>
+  `);
+}
+async function submitProposeTime(id){
+  const visit_time = el('#visitTimeInput').value.trim();
+  if(!visit_time){ toast('Enter a time first', true); return; }
+  await api(`/tickets/${id}/propose-time`, { method:'POST', body: JSON.stringify({visit_time}) });
+  toast('Visit time proposed');
+  closeModal();
+  refreshCurrent();
+}
+async function respondTime(id, accept){
+  await api(`/tickets/${id}/respond-time?accept=${accept}`, { method:'POST' });
+  toast(accept ? 'Visit time accepted' : 'Visit time rejected — technician will propose a new one');
+  refreshCurrent();
+}
+function feedbackModal(id){
+  openModal(`
+    <h3>Is it actually fixed? — Ticket #${id}</h3>
+    <div class="field"><label>Tell us what happened</label>
+      <textarea id="feedbackInput" placeholder="e.g. yes it's fixed now, thank you"></textarea>
+    </div>
+    <div class="modal-actions">
+      <button class="btn ghost" onclick="closeModal()">Cancel</button>
+      <button class="btn" onclick="submitFeedback(${id})">Submit</button>
+    </div>
+  `);
+}
+async function submitFeedback(id){
+  const feedback = el('#feedbackInput').value.trim();
+  if(!feedback){ toast('Enter feedback first', true); return; }
+  const res = await api(`/tickets/${id}/feedback`, { method:'POST', body: JSON.stringify({feedback}) });
+  toast(`Thanks — ticket now ${statusLabel(res.status).toLowerCase()}`);
+  closeModal();
+  refreshCurrent();
+}
+function refreshCurrent(){
+  if(SESSION.role==='student') loadStudentTickets();
+  else if(SESSION.role==='technician') loadTechnicianView();
+  else loadAdminTickets();
+}
+
+/* ================= STUDENT PORTAL ================= */
+
+async function loadStudentTickets(){
+  await loadTechniciansData();
+  const mine = await api('/students/' + SESSION.student.id + '/tickets');
+  const wrap = el('#studentTicketList');
+  if(mine.length === 0){
+    wrap.innerHTML = `<div class="empty"><div class="glyph">&#9671;</div><b>No complaints yet</b>File one using the button above.</div>`;
+    return;
+  }
+  wrap.innerHTML = mine.slice().reverse().map(t => ticketCardHtml(t, { showFeedback:true, showRespondTime:true })).join('');
+}
+el('#btnStudentRefresh').addEventListener('click', loadStudentTickets);
+
+el('#btnStudentNew').addEventListener('click', ()=>{
+  openModal(`
+    <h3>File a complaint</h3>
+    <div class="field"><label>What's the issue?</label>
+      <textarea id="stDesc" placeholder="Describe it in your own words &mdash; e.g. the tap in my bathroom has been leaking since yesterday"></textarea>
+      <div class="field-hint">No need to pick a category &mdash; that's figured out automatically from what you write.</div>
+    </div>
+    <div class="modal-actions">
+      <button class="btn ghost" onclick="closeModal()">Cancel</button>
+      <button class="btn" onclick="submitStudentTicket()">Submit complaint</button>
+    </div>
+  `);
+});
+async function submitStudentTicket(){
+  const description = el('#stDesc').value.trim();
+  if(!description){ toast('Please describe the issue', true); return; }
+  await api('/tickets', { method:'POST', body: JSON.stringify({
+    property_id: SESSION.propertyId, room_number: SESSION.student.room_number, description
+  })});
+  toast('Complaint submitted');
+  closeModal();
+  loadStudentTickets();
+}
+
+async function loadStudentAttendance(){
+  const sid = SESSION.student.id;
+  const [summary, records] = await Promise.all([
+    api(`/attendance/student/${sid}/summary`),
+    api(`/attendance/student/${sid}`),
+  ]);
+  el('#attSummaryCards').innerHTML = [
+    { label:'Present', num: summary.present },
+    { label:'Absent', num: summary.absent },
+    { label:'Late', num: summary.late },
+    { label:'Attendance %', num: summary.attendance_percentage + '%' },
+  ].map(g=>`<div class="stat"><div class="stat-num">${g.num}</div><div class="stat-label">${g.label}</div></div>`).join('');
+
+  const wrap = el('#attHistoryList');
+  if(records.length === 0){
+    wrap.innerHTML = `<div class="empty"><div class="glyph">&#9671;</div><b>No attendance records yet</b>They'll appear after your warden runs a roll call.</div>`;
+    return;
+  }
+  wrap.innerHTML = records.map(r=>`
+    <div class="list-row">
+      <div class="lr-main">
+        <b class="mono">${esc(r.date)}</b>
+        ${r.status === 'LATE' && r.arrival_time ? `<div class="lr-sub">Arrived at ${esc(r.arrival_time)}</div>` : ''}
+      </div>
+      <span class="tag att-${esc(r.status)}">${esc(r.status)}</span>
+    </div>`).join('');
+}
+el('#btnStudentAttRefresh').addEventListener('click', loadStudentAttendance);
+
+/* ================= TECHNICIAN PORTAL ================= */
+
+async function loadTechnicianView(){
+  await loadTechniciansData();
+  await loadOrgTickets();
+  const mine = TICKETS.filter(t => t.technician_id === SESSION.tech.id);
+  const wrap = el('#techTicketList');
+  if(mine.length === 0){
+    wrap.innerHTML = `<div class="empty"><div class="glyph">&#9671;</div><b>Nothing assigned right now</b>New tickets matching your expertise will show up here.</div>`;
+  } else {
+    wrap.innerHTML = mine.slice().reverse().map(t => ticketCardHtml(t, { techActions:true })).join('');
+  }
+
+  const notifs = await api('/notifications/' + encodeURIComponent(SESSION.tech.phone || ''));
+  const nwrap = el('#techNotifList');
+  if(notifs.length === 0){
+    nwrap.innerHTML = `<div class="empty"><div class="glyph">&#9671;</div><b>No messages</b></div>`;
+  } else {
+    nwrap.innerHTML = notifs.map(n => `
+      <div class="notif-item ${n.is_read==='unread'?'unread':''}">
+        <div class="notif-dot"></div>
+        <div style="flex:1"><div class="notif-msg">${esc(n.message)}</div><div class="notif-time">${timeAgo(n.created_at)}</div></div>
+        ${n.is_read==='unread' ? `<button class="btn small ghost" onclick="techMarkRead(${n.id})">Mark read</button>` : ''}
+      </div>`).join('');
+  }
+}
+async function techMarkRead(id){ await api(`/notifications/${id}/read`, { method:'PATCH' }); loadTechnicianView(); }
+el('#btnTechRefresh').addEventListener('click', loadTechnicianView);
+
+/* ================= WARDEN PORTAL ================= */
+
+function ensureDateInput(sel){
+  const inp = el(sel);
+  if(!inp.value) inp.value = todayStr();
+  return inp.value;
+}
+
+async function loadRollCall(){
+  const pid = SESSION.propertyId;
+  const date = ensureDateInput('#rollDate');
+  const students = await api('/students?property_id=' + pid);
+  let records = [];
+  try{ records = await api(`/attendance/property/${pid}/${date}`); }catch(e){ records = []; }
+  const byStudent = {};
+  records.forEach(r => byStudent[r.student_id] = r);
+
+  el('#btnRollSubmit').textContent = records.length > 0 ? 'Update roll call' : 'Submit roll call';
+
+  const wrap = el('#rollCallList');
+  if(students.length === 0){
+    wrap.innerHTML = `<div class="empty"><div class="glyph">&#9673;</div><b>No students in this property</b>Ask an admin to add students first.</div>`;
+    return;
+  }
+  wrap.innerHTML = students.map(s=>{
+    const rec = byStudent[s.id];
+    const state = rec ? (rec.status === 'ABSENT' ? 'absent' : 'present') : 'present';
+    return `
+      <div class="list-row roll-row" data-student-id="${s.id}">
+        <div class="lr-main">
+          <b>${esc(s.name)}</b>
+          <div class="lr-sub mono">Room ${esc(s.room_number)}${rec && rec.status === 'LATE' ? ' · arrived ' + esc(rec.arrival_time || '') : ''}</div>
+        </div>
+        <div class="seg">
+          <button class="seg-btn seg-present ${state==='present'?'active':''}" data-val="present">Present</button>
+          <button class="seg-btn seg-absent ${state==='absent'?'active':''}" data-val="absent">Absent</button>
+        </div>
+      </div>`;
+  }).join('');
+}
+el('#rollDate').addEventListener('change', loadRollCall);
+
+el('#rollCallList').addEventListener('click', e=>{
+  const btn = e.target.closest('.seg-btn');
+  if(!btn) return;
+  btn.parentElement.querySelectorAll('.seg-btn').forEach(b=>b.classList.remove('active'));
+  btn.classList.add('active');
+});
+
+el('#btnAllPresent').addEventListener('click', ()=>{
+  els('#rollCallList .roll-row').forEach(row=>{
+    row.querySelectorAll('.seg-btn').forEach(b=>b.classList.remove('active'));
+    row.querySelector('.seg-present').classList.add('active');
+  });
+});
+
+el('#btnRollSubmit').addEventListener('click', async ()=>{
+  const rows = els('#rollCallList .roll-row');
+  if(rows.length === 0){ toast('No students to mark', true); return; }
+  const presentIds = rows
+    .filter(row => row.querySelector('.seg-present').classList.contains('active'))
+    .map(row => Number(row.dataset.studentId));
+  const date = ensureDateInput('#rollDate');
+  await api('/attendance/rollcall?property_id=' + SESSION.propertyId, {
+    method:'POST',
+    body: JSON.stringify({ date, present_student_ids: presentIds }),
+  });
+  toast('Roll call saved for ' + date);
+  loadRollCall();
+});
+
+async function loadLateArrivals(){
+  const pid = SESSION.propertyId;
+  const date = ensureDateInput('#lateDate');
+  const [records, students] = await Promise.all([
+    api(`/attendance/property/${pid}/${date}`),
+    api('/students?property_id=' + pid),
+  ]);
+  const byId = {};
+  students.forEach(s => byId[s.id] = s);
+  const absent = records.filter(r => r.status === 'ABSENT');
+
+  const wrap = el('#lateList');
+  if(absent.length === 0){
+    wrap.innerHTML = `<div class="empty"><div class="glyph">&#9673;</div><b>Nobody is absent on ${esc(date)}</b>Anyone missing from roll call will show up here so you can log a late arrival.</div>`;
+    return;
+  }
+  const now = nowHHMM();
+  wrap.innerHTML = absent.map(r=>{
+    const s = byId[r.student_id] || { name:'Student #' + r.student_id, room_number:'?' };
+    return `
+      <div class="list-row">
+        <div class="lr-main">
+          <b>${esc(s.name)}</b>
+          <div class="lr-sub mono">Room ${esc(s.room_number)}</div>
+        </div>
+        <div class="lr-actions">
+          <input type="time" id="lateTime-${r.id}" value="${now}">
+          <button class="btn small" onclick="markLate(${r.id})">Mark arrived</button>
+        </div>
+      </div>`;
+  }).join('');
+}
+el('#lateDate').addEventListener('change', loadLateArrivals);
+el('#btnLateRefresh').addEventListener('click', loadLateArrivals);
+
+async function markLate(recordId){
+  const arrival_time = el('#lateTime-' + recordId).value;
+  if(!arrival_time){ toast('Pick an arrival time first', true); return; }
+  const res = await api(`/attendance/${recordId}/late-arrival`, {
+    method:'PATCH',
+    body: JSON.stringify({ arrival_time }),
+  });
+  if(res && res.id){
+    toast('Marked as late arrival at ' + arrival_time);
+    loadLateArrivals();
+  } else {
+    toast((res && res.message) || 'Could not mark late arrival', true);
+  }
+}
+
+async function loadRecords(){
+  const pid = SESSION.propertyId;
+  const date = ensureDateInput('#recordsDate');
+  const [records, students] = await Promise.all([
+    api(`/attendance/property/${pid}/${date}`),
+    api('/students?property_id=' + pid),
+  ]);
+  const byId = {};
+  students.forEach(s => byId[s.id] = s);
+
+  const counts = { PRESENT:0, ABSENT:0, LATE:0 };
+  records.forEach(r => { if(counts[r.status] !== undefined) counts[r.status]++; });
+  el('#recordsCounts').innerHTML =
+    `<div class="count-chip"><b>${counts.PRESENT}</b>Present</div>
+     <div class="count-chip"><b>${counts.ABSENT}</b>Absent</div>
+     <div class="count-chip"><b>${counts.LATE}</b>Late</div>
+     <div class="count-chip"><b>${records.length}</b>Total marked</div>`;
+
+  const wrap = el('#recordsTable');
+  if(records.length === 0){
+    wrap.innerHTML = `<div class="empty"><div class="glyph">&#9673;</div><b>No records for ${esc(date)}</b>Run a roll call for this date first.</div>`;
+    return;
+  }
+  const rows = records.slice().sort((a,b)=>{
+    const na = (byId[a.student_id]||{}).name || '';
+    const nb = (byId[b.student_id]||{}).name || '';
+    return na.localeCompare(nb);
+  }).map(r=>{
+    const s = byId[r.student_id] || { name:'Student #' + r.student_id, room_number:'?' };
+    return `
+      <tr>
+        <td>${esc(s.name)}</td>
+        <td class="mono">${esc(s.room_number)}</td>
+        <td><span class="tag att-${esc(r.status)}">${esc(r.status)}</span></td>
+        <td class="mono">${r.status === 'LATE' ? esc(r.arrival_time || '—') : '—'}</td>
+      </tr>`;
+  }).join('');
+  wrap.innerHTML = `
+    <table class="table">
+      <thead><tr><th>Student</th><th>Room</th><th>Status</th><th>Arrival</th></tr></thead>
+      <tbody>${rows}</tbody>
+    </table>`;
+}
+el('#recordsDate').addEventListener('change', loadRecords);
+el('#btnRecordsRefresh').addEventListener('click', loadRecords);
+
+/* ================= ADMIN PORTAL ================= */
+
+function renderStats(){
+  const counts = {};
+  TICKETS.forEach(t => counts[t.status] = (counts[t.status]||0)+1);
+  const groups = [
+    { label:'Open', keys:['NEW','PENDING_ACCEPTANCE','ASSIGNED','IN_PROGRESS','REOPENED'] },
+    { label:'Escalated', keys:['UNASSIGNED_ESCALATE'] },
+    { label:'Resolved', keys:['RESOLVED'] },
+    { label:'Closed', keys:['CLOSED'] },
+    { label:'Total', keys:null },
+  ];
+  el('#statsRow').innerHTML = groups.map(g=>{
+    const n = g.keys ? g.keys.reduce((a,k)=>a+(counts[k]||0),0) : TICKETS.length;
+    return `<div class="stat"><div class="stat-num">${n}</div><div class="stat-label">${g.label}</div></div>`;
+  }).join('');
+}
+
+async function loadAdminTickets(){
+  await Promise.all([loadTechniciansData(), loadOrgTickets(), loadOrgProperties()]);
+  const picker = el('#buildingFilter');
+  const current = picker.value;
+  picker.innerHTML = '<option value="">All buildings</option>' +
+    PROPS.map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join('');
+  if(current) picker.value = current;
+  renderStats();
+  renderAdminTicketList();
+}
+function renderAdminTicketList(){
+  const statusF = el('#statusFilter').value;
+  const buildingF = el('#buildingFilter').value;
+  let list = TICKETS;
+  if(statusF) list = list.filter(t=>t.status===statusF);
+  if(buildingF) list = list.filter(t=>String(t.property_id)===buildingF);
+  const wrap = el('#ticketList');
+  if(list.length===0){
+    wrap.innerHTML = `<div class="empty"><div class="glyph">&#9671;</div><b>No tickets here</b>Clear the filters or wait for new complaints.</div>`;
+    return;
+  }
+  wrap.innerHTML = list.slice().reverse().map(t => ticketCardHtml(t, { adminActions:true })).join('');
+}
+el('#statusFilter').addEventListener('change', renderAdminTicketList);
+el('#buildingFilter').addEventListener('change', renderAdminTicketList);
+el('#btnRefreshTickets').addEventListener('click', loadAdminTickets);
+
+/* ---- Buildings ---- */
+
+async function loadBuildings(){
+  await loadOrgProperties();
+  const wrap = el('#buildingsList');
+  if(PROPS.length === 0){
+    wrap.innerHTML = `<div class="empty"><div class="glyph">&#9670;</div><b>No buildings yet</b>Add your first property to get started.</div>`;
+    return;
+  }
+  wrap.innerHTML = PROPS.map(p=>`
+    <div class="list-row">
+      <div class="lr-main">
+        <b>${esc(p.name)}</b>
+        <div class="lr-sub mono">Property #${p.id}</div>
+      </div>
+    </div>`).join('');
+}
+el('#btnRefreshBuildings').addEventListener('click', loadBuildings);
+el('#btnNewBuilding').addEventListener('click', ()=>{
+  openModal(`
+    <h3>Add building</h3>
+    <div class="field"><label>Building name</label><input type="text" id="propName" placeholder="e.g. Andheri PG"></div>
+    <div class="modal-actions">
+      <button class="btn ghost" onclick="closeModal()">Cancel</button>
+      <button class="btn" onclick="submitNewBuilding()">Add</button>
+    </div>
+  `);
+});
+async function submitNewBuilding(){
+  const name = el('#propName').value.trim();
+  if(!name){ toast('Enter a building name', true); return; }
+  await api('/properties', { method:'POST', body: JSON.stringify({ organization_id: SESSION.orgId, name }) });
+  toast('Building added');
+  closeModal();
+  loadBuildings();
+}
+
+/* ---- Technicians ---- */
+
+function renderTechGrid(){
+  const wrap = el('#techGrid');
+  if(TECHNICIANS.length===0){
+    wrap.innerHTML = `<div class="empty"><div class="glyph">&#9671;</div><b>No technicians yet</b>Add your first one.</div>`;
+    return;
+  }
+  wrap.innerHTML = TECHNICIANS.map(t=>`
+    <div class="tech-card">
+      <div class="tech-avatar">${esc((t.name||'?').slice(0,2).toUpperCase())}</div>
+      <div class="tech-name">${esc(t.name)}</div>
+      <div class="tech-exp">${esc(t.expertise)}</div>
+      <div class="tech-phone mono">${esc(t.phone) || '&mdash;'}</div>
+      <div class="actions"><button class="btn small danger" onclick="deleteTech(${t.id})">Delete</button></div>
+    </div>`).join('');
+}
+async function deleteTech(id){
+  await api('/technicians/' + id, { method:'DELETE' });
+  toast('Technician deleted');
+  loadTechniciansData().then(renderTechGrid);
+}
+el('#btnRefreshTech').addEventListener('click', ()=> loadTechniciansData().then(renderTechGrid));
+el('#btnNewTech').addEventListener('click', ()=>{
+  openModal(`
+    <h3>Add technician</h3>
+    <div class="field"><label>Name</label><input type="text" id="techName"></div>
+    <div class="field"><label>Expertise</label><input type="text" id="techExp" placeholder="electrical / plumbing / cleaning / carpentry"></div>
+    <div class="field"><label>Phone</label><input type="text" id="techPhone"></div>
+    <div class="modal-actions">
+      <button class="btn ghost" onclick="closeModal()">Cancel</button>
+      <button class="btn" onclick="submitNewTech()">Add</button>
+    </div>
+  `);
+});
+async function submitNewTech(){
+  const payload = {
+    organization_id: SESSION.orgId,
+    name: el('#techName').value.trim(),
+    expertise: el('#techExp').value.trim(),
+    phone: el('#techPhone').value.trim(),
+  };
+  if(!payload.name || !payload.expertise){ toast('Name and expertise required', true); return; }
+  await api('/technicians', { method:'POST', body: JSON.stringify(payload) });
+  toast('Technician added');
+  closeModal();
+  loadTechniciansData().then(renderTechGrid);
+}
+
+/* ---- Wardens ---- */
+
+async function loadWardensTab(){
+  await loadOrgProperties();
+  fillBuildingPicker('#wardenBuildingPicker');
+  renderWardenList();
+}
+function fillBuildingPicker(sel){
+  const picker = el(sel);
+  const current = picker.value;
+  if(PROPS.length === 0){
+    picker.innerHTML = '<option value="">— no buildings —</option>';
+    return;
+  }
+  picker.innerHTML = PROPS.map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join('');
+  if(current && PROPS.some(p=>String(p.id)===current)) picker.value = current;
+}
+async function renderWardenList(){
+  const propId = el('#wardenBuildingPicker').value;
+  const wrap = el('#wardenList');
+  if(!propId){
+    wrap.innerHTML = `<div class="empty"><div class="glyph">&#9673;</div><b>No building selected</b>Add a building first.</div>`;
+    return;
+  }
+  const wardens = await api('/wardens?property_id=' + propId);
+  if(wardens.length === 0){
+    wrap.innerHTML = `<div class="empty"><div class="glyph">&#9673;</div><b>No wardens in this building</b>Add one with the button above.</div>`;
+    return;
+  }
+  wrap.innerHTML = wardens.map(w=>`
+    <div class="list-row">
+      <div class="lr-main">
+        <b>${esc(w.name)}</b>
+        <div class="lr-sub mono">${esc(w.phone) || 'no phone'}</div>
+      </div>
+      <div class="lr-actions"><button class="btn small danger" onclick="deleteWarden(${w.id})">Delete</button></div>
+    </div>`).join('');
+}
+async function deleteWarden(id){
+  await api('/wardens/' + id, { method:'DELETE' });
+  toast('Warden deleted');
+  renderWardenList();
+}
+el('#wardenBuildingPicker').addEventListener('change', renderWardenList);
+el('#btnRefreshWardens').addEventListener('click', loadWardensTab);
+el('#btnNewWarden').addEventListener('click', ()=>{
+  const propId = el('#wardenBuildingPicker').value;
+  if(!propId){ toast('Add a building first', true); return; }
+  openModal(`
+    <h3>Add warden</h3>
+    <div class="field"><label>Name</label><input type="text" id="wardenName"></div>
+    <div class="field"><label>Phone</label><input type="text" id="wardenPhone"></div>
+    <div class="modal-actions">
+      <button class="btn ghost" onclick="closeModal()">Cancel</button>
+      <button class="btn" onclick="submitNewWarden(${propId})">Add</button>
+    </div>
+  `);
+});
+async function submitNewWarden(propId){
+  const payload = {
+    property_id: propId,
+    name: el('#wardenName').value.trim(),
+    phone: el('#wardenPhone').value.trim(),
+  };
+  if(!payload.name){ toast('Name required', true); return; }
+  await api('/wardens', { method:'POST', body: JSON.stringify(payload) });
+  toast('Warden added');
+  closeModal();
+  renderWardenList();
+}
+
+/* ---- Students ---- */
+
+async function loadStudentsTab(){
+  await loadOrgProperties();
+  fillBuildingPicker('#studentBuildingPicker');
+  renderStudentList();
+}
+async function renderStudentList(){
+  const propId = el('#studentBuildingPicker').value;
+  const wrap = el('#adminStudentList');
+  if(!propId){
+    wrap.innerHTML = `<div class="empty"><div class="glyph">&#9671;</div><b>No building selected</b>Add a building first.</div>`;
+    return;
+  }
+  const students = await api('/students?property_id=' + propId);
+  if(students.length === 0){
+    wrap.innerHTML = `<div class="empty"><div class="glyph">&#9671;</div><b>No students in this building</b>Add one with the button above.</div>`;
+    return;
+  }
+  wrap.innerHTML = students.map(s=>`
+    <div class="list-row">
+      <div class="lr-main">
+        <b>${esc(s.name)}</b>
+        <div class="lr-sub mono">Room ${esc(s.room_number)}</div>
+      </div>
+    </div>`).join('');
+}
+el('#studentBuildingPicker').addEventListener('change', renderStudentList);
+el('#btnRefreshStudents').addEventListener('click', loadStudentsTab);
+el('#btnNewStudent').addEventListener('click', ()=>{
+  const propId = el('#studentBuildingPicker').value;
+  if(!propId){ toast('Add a building first', true); return; }
+  openModal(`
+    <h3>Add student</h3>
+    <div class="field"><label>Name</label><input type="text" id="studentName"></div>
+    <div class="field"><label>Room number</label><input type="text" id="studentRoom" placeholder="e.g. 15"></div>
+    <div class="modal-actions">
+      <button class="btn ghost" onclick="closeModal()">Cancel</button>
+      <button class="btn" onclick="submitNewStudent(${propId})">Add</button>
+    </div>
+  `);
+});
+async function submitNewStudent(propId){
+  const payload = {
+    property_id: propId,
+    name: el('#studentName').value.trim(),
+    room_number: el('#studentRoom').value.trim(),
+  };
+  if(!payload.name || !payload.room_number){ toast('Name and room number required', true); return; }
+  await api('/students', { method:'POST', body: JSON.stringify(payload) });
+  toast('Student added');
+  closeModal();
+  renderStudentList();
+}
+
+/* ---- Notifications ---- */
+
+function populateRecipientPicker(){
+  const picker = el('#recipientPicker');
+  const current = picker.value;
+  const options = ['management', ...TECHNICIANS.map(t=>t.phone).filter(Boolean)];
+  picker.innerHTML = options.map(o=>`<option value="${esc(o)}">${o==='management'?'Management':esc(o)}</option>`).join('');
+  if(current) picker.value = current;
+}
+async function loadAdminNotifications(){
+  await loadTechniciansData();
+  populateRecipientPicker();
+  const recipient = el('#recipientPicker').value || 'management';
+  const list = await api('/notifications/' + encodeURIComponent(recipient));
+  const wrap = el('#notifList');
+  if(list.length===0){
+    wrap.innerHTML = `<div class="empty"><div class="glyph">&#9671;</div><b>No messages</b></div>`;
+    return;
+  }
+  wrap.innerHTML = list.map(n=>`
+    <div class="notif-item ${n.is_read==='unread'?'unread':''}">
+      <div class="notif-dot"></div>
+      <div style="flex:1"><div class="notif-msg">${esc(n.message)}</div><div class="notif-time">${timeAgo(n.created_at)}</div></div>
+      ${n.is_read==='unread' ? `<button class="btn small ghost" onclick="adminMarkRead(${n.id})">Mark read</button>` : ''}
+    </div>`).join('');
+}
+async function adminMarkRead(id){ await api(`/notifications/${id}/read`, { method:'PATCH' }); loadAdminNotifications(); }
+el('#recipientPicker').addEventListener('change', loadAdminNotifications);
+el('#btnRefreshNotif').addEventListener('click', loadAdminNotifications);
+</script>
+</body>
+</html>

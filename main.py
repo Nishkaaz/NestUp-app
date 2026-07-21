@@ -1226,16 +1226,21 @@ def auth_me(user: AppUser = Depends(require_user), db: Session = Depends(get_db)
 
 
 # ---- page routes: the unified app serves every module view ----
+# page routes must always revalidate — a stale cached page can carry outdated
+# auth logic (a cached index.html once caused a 401 reload loop)
+NO_CACHE = {"Cache-Control": "no-cache, must-revalidate"}
+
+
 @app.get("/")
 def page_index():
-    return FileResponse("index.html")
+    return FileResponse("index.html", headers=NO_CACHE)
 
 
 @app.get("/app/dashboard")
 def page_dashboard(request: Request, db: Session = Depends(get_db)):
     if not get_session_user(request, db):
         return RedirectResponse("/")
-    return FileResponse("dashboard.html")
+    return FileResponse("dashboard.html", headers=NO_CACHE)
 
 
 @app.get("/app/staff")
@@ -1245,7 +1250,7 @@ def page_staff(request: Request, db: Session = Depends(get_db)):
         return RedirectResponse("/")
     if "my-tasks" not in compute_modules(user, db):
         return PlainTextResponse("403 — you don't have access to this module", status_code=403)
-    return FileResponse("staff.html")
+    return FileResponse("staff.html", headers=NO_CACHE)
 
 
 @app.get("/app/management")
@@ -1255,7 +1260,7 @@ def page_management(request: Request, db: Session = Depends(get_db)):
         return RedirectResponse("/")
     if "exceptions" not in compute_modules(user, db):
         return PlainTextResponse("403 — you don't have access to this module", status_code=403)
-    return FileResponse("management.html")
+    return FileResponse("management.html", headers=NO_CACHE)
 
 
 # ================= PHASE 4: ADMIN TABS + REPORTS =================

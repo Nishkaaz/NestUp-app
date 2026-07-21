@@ -103,6 +103,7 @@
         <div class="hdr-bldg" id="headerBldg"></div>
       </div>
       <div class="hdr-right">
+        <button class="btn btn-ghost small" id="langBtn">EN</button>
         <button class="btn btn-ghost small" id="refreshBtn">⟳ Refresh</button>
         <button class="btn btn-ghost small" id="switchBtn">⇄ Switch</button>
       </div>
@@ -118,24 +119,24 @@
     <!-- EXCEPTIONS -->
     <div class="panel active" id="panel-exceptions">
       <div class="summary" id="summaryRow"></div>
-      <div class="sec-title">Overdue tasks</div>
+      <div class="sec-title" id="stOverdue">Overdue tasks</div>
       <div id="overdueList"></div>
-      <div class="sec-title">Can't-do reports</div>
+      <div class="sec-title" id="stCantdo">Can't-do reports</div>
       <div id="cantdoList"></div>
-      <div class="sec-title">Absent staff (tasks today, no punch-in)</div>
+      <div class="sec-title" id="stAbsent">Absent staff (tasks today, no punch-in)</div>
       <div id="absentList"></div>
     </div>
 
     <!-- FLOOR MAP -->
     <div class="panel" id="panel-floormap">
-      <div class="sec-title">Live floor map</div>
+      <div class="sec-title" id="stFloor">Live floor map</div>
       <div id="floorInstances"></div>
     </div>
 
     <!-- TEMPLATES -->
     <div class="panel" id="panel-templates">
       <div style="display:flex; justify-content:space-between; align-items:center; margin:8px 0 14px;">
-        <div class="sec-title" style="margin:0;">Recurring templates</div>
+        <div class="sec-title" id="stTpl" style="margin:0;">Recurring templates</div>
         <button class="btn btn-primary small" id="newTplBtn">+ New template</button>
       </div>
       <div id="templateList"></div>
@@ -143,7 +144,7 @@
 
     <!-- ESCALATIONS -->
     <div class="panel" id="panel-escalations">
-      <div class="sec-title">Escalation log (today)</div>
+      <div class="sec-title" id="stEsc">Escalation log (today)</div>
       <div id="escalationList"></div>
     </div>
   </div>
@@ -213,6 +214,44 @@ let user = null, propertyId = null, propertyName = "";
 let refreshTimer = null;
 let allStaff = [];
 
+/* ---------- EN/HI toggle ---------- */
+const STR = {
+  en: {
+    tabs: { exceptions:"⚠️ Exceptions", floormap:"🗺️ Floor Map", templates:"📋 Task Templates", escalations:"🚨 Escalations" },
+    sumTasks:"Tasks today", sumDone:"Done", sumLate:"Late", sumUnresolved:"Unresolved",
+    stOverdue:"Overdue tasks", stCantdo:"Can't-do reports", stAbsent:"Absent staff (tasks today, no punch-in)",
+    stFloor:"Live floor map", stTpl:"Recurring templates", stEsc:"Escalation log (today)",
+    newTpl:"+ New template", refresh:"⟳ Refresh", logout:"⎋ Log out",
+    emptyOverdue:"No overdue tasks 🎉", emptyCantdo:"No can't-do reports", emptyAbsent:"Everyone punched in ✅",
+    minOverdue:"min overdue", absent:"ABSENT", noNumber:"No number", call:"📞 Call", reassign:"⇄ Reassign",
+  },
+  hi: {
+    tabs: { exceptions:"⚠️ चूक हुए काम", floormap:"🗺️ फ़्लोर मैप", templates:"📋 टास्क टेम्पलेट", escalations:"🚨 एस्केलेशन" },
+    sumTasks:"आज के काम", sumDone:"पूरे", sumLate:"देरी से", sumUnresolved:"बाकी",
+    stOverdue:"देरी से चल रहे काम", stCantdo:"'नहीं हो पाएगा' रिपोर्ट", stAbsent:"अनुपस्थित स्टाफ़ (आज काम है, हाज़िरी नहीं)",
+    stFloor:"लाइव फ़्लोर मैप", stTpl:"आवर्ती टेम्पलेट", stEsc:"एस्केलेशन लॉग (आज)",
+    newTpl:"+ नया टेम्पलेट", refresh:"⟳ रीफ़्रेश", logout:"⎋ लॉग आउट",
+    emptyOverdue:"कोई काम देरी से नहीं 🎉", emptyCantdo:"कोई 'नहीं हो पाएगा' रिपोर्ट नहीं", emptyAbsent:"सभी हाज़िर हैं ✅",
+    minOverdue:"मिनट देरी", absent:"अनुपस्थित", noNumber:"नंबर नहीं", call:"📞 कॉल", reassign:"⇄ बदलें",
+  }
+};
+let lang = localStorage.getItem("mgmtPortalLang") || "en";
+const t = k => STR[lang][k];
+function applyMgmtLang(){
+  document.querySelectorAll(".tab").forEach(btn => { btn.textContent = t("tabs")[btn.dataset.tab]; });
+  for(const id of ["stOverdue","stCantdo","stAbsent","stFloor","stTpl","stEsc"]) document.getElementById(id).textContent = t(id);
+  document.getElementById("newTplBtn").textContent = t("newTpl");
+  document.getElementById("refreshBtn").textContent = t("refresh");
+  document.getElementById("switchBtn").textContent = t("logout");
+  document.getElementById("langBtn").textContent = lang === "en" ? "EN" : "हि";
+}
+document.getElementById("langBtn").addEventListener("click", ()=>{
+  lang = lang === "en" ? "hi" : "en";
+  localStorage.setItem("mgmtPortalLang", lang);
+  applyMgmtLang();
+  refreshActive();
+});
+
 function todayISO(){ const d=new Date(); return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0"); }
 function fmtTime(iso){ if(!iso) return ""; return new Date(iso).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"}); }
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -220,7 +259,6 @@ function toast(msg, isErr){ const el=document.createElement("div"); el.className
 async function api(path, opts){ const res=await fetch(API+path,opts); const data=await res.json().catch(()=>({})); if(!res.ok) throw new Error(data.detail||res.statusText); return data; }
 
 /* ---------- session (unified login) ---------- */
-document.getElementById("switchBtn").textContent = "⎋ Log out";
 document.getElementById("switchBtn").addEventListener("click", async ()=>{
   await api("/auth/logout",{method:"POST"}).catch(()=>{});
   location.href="/";
@@ -229,6 +267,7 @@ document.getElementById("switchBtn").addEventListener("click", async ()=>{
 /* ---------- main ---------- */
 async function enterMain(){
   document.getElementById("mainView").style.display="block";
+  applyMgmtLang();
   document.getElementById("headerName").textContent=user.name;
   document.getElementById("headerBldg").textContent="🏢 "+propertyName;
   allStaff=(await api(`/staff?property_id=${propertyId}`)).filter(s=>s.active==="active");
@@ -258,25 +297,25 @@ async function loadExceptions(){
   const data=await api(`/management/overview?property_id=${propertyId}&date=${todayISO()}`);
   const s=data.summary;
   document.getElementById("summaryRow").innerHTML=`
-    <div class="sum-card"><div class="sum-num">${s.total}</div><div class="sum-lbl">Tasks today</div></div>
-    <div class="sum-card c-green"><div class="sum-num">${s.done}</div><div class="sum-lbl">Done</div></div>
-    <div class="sum-card c-amber"><div class="sum-num">${s.late}</div><div class="sum-lbl">Late</div></div>
-    <div class="sum-card c-rose"><div class="sum-num">${s.unresolved}</div><div class="sum-lbl">Unresolved</div></div>`;
+    <div class="sum-card"><div class="sum-num">${s.total}</div><div class="sum-lbl">${t("sumTasks")}</div></div>
+    <div class="sum-card c-green"><div class="sum-num">${s.done}</div><div class="sum-lbl">${t("sumDone")}</div></div>
+    <div class="sum-card c-amber"><div class="sum-num">${s.late}</div><div class="sum-lbl">${t("sumLate")}</div></div>
+    <div class="sum-card c-rose"><div class="sum-num">${s.unresolved}</div><div class="sum-lbl">${t("sumUnresolved")}</div></div>`;
 
   const ov=document.getElementById("overdueList");
-  ov.innerHTML = data.overdue.length ? "" : `<div class="empty">No overdue tasks 🎉</div>`;
+  ov.innerHTML = data.overdue.length ? "" : `<div class="empty">${t("emptyOverdue")}</div>`;
   for(const o of data.overdue){
     const card=document.createElement("div"); card.className="card";
     card.innerHTML=`<div class="icon">${esc(o.icon||"🧹")}</div>
       <div class="main"><div class="title">${esc(o.title)}</div>
-      <div class="sub">${esc(o.staff_name)} · due ${esc(o.deadline)} · <span class="badge b-rose">${o.minutes_overdue} min overdue</span></div></div>`;
+      <div class="sub">${esc(o.staff_name)} · due ${esc(o.deadline)} · <span class="badge b-rose">${o.minutes_overdue} ${t("minOverdue")}</span></div></div>`;
     card.appendChild(callBtn(o.staff_phone));
     card.appendChild(reassignBtn(o.id, o.title));
     ov.appendChild(card);
   }
 
   const cd=document.getElementById("cantdoList");
-  cd.innerHTML = data.cant_do.length ? "" : `<div class="empty">No can't-do reports</div>`;
+  cd.innerHTML = data.cant_do.length ? "" : `<div class="empty">${t("emptyCantdo")}</div>`;
   for(const c of data.cant_do){
     const card=document.createElement("div"); card.className="card";
     card.innerHTML=`<div class="icon">${esc(c.icon||"🧹")}</div>
@@ -288,27 +327,27 @@ async function loadExceptions(){
   }
 
   const ab=document.getElementById("absentList");
-  ab.innerHTML = data.absent.length ? "" : `<div class="empty">Everyone punched in ✅</div>`;
+  ab.innerHTML = data.absent.length ? "" : `<div class="empty">${t("emptyAbsent")}</div>`;
   for(const a of data.absent){
     const card=document.createElement("div"); card.className="card";
     card.innerHTML=`<div class="icon">👤</div>
       <div class="main"><div class="title">${esc(a.name)}</div>
-      <div class="sub">${esc(a.duties||"")}</div></div><span class="badge b-rose">ABSENT</span>`;
+      <div class="sub">${esc(a.duties||"")}</div></div><span class="badge b-rose">${t("absent")}</span>`;
     card.appendChild(callBtn(a.phone));
     ab.appendChild(card);
   }
 }
 function callBtn(phone){
   const a=document.createElement("a");
-  if(phone){ a.href="tel:"+phone; a.className="btn btn-ghost small"; a.textContent="📞 Call"; }
-  else { a.className="btn btn-ghost small"; a.textContent="No number"; a.style.pointerEvents="none"; a.style.opacity=".4"; }
+  if(phone){ a.href="tel:"+phone; a.className="btn btn-ghost small"; a.textContent=t("call"); }
+  else { a.className="btn btn-ghost small"; a.textContent=t("noNumber"); a.style.pointerEvents="none"; a.style.opacity=".4"; }
   return a;
 }
 
 /* ---------- reassign ---------- */
 let reassignInstanceId=null;
 function reassignBtn(instanceId, title){
-  const b=document.createElement("button"); b.className="btn btn-danger small"; b.textContent="⇄ Reassign";
+  const b=document.createElement("button"); b.className="btn btn-danger small"; b.textContent=t("reassign");
   b.addEventListener("click",()=>{
     reassignInstanceId=instanceId;
     document.getElementById("reassignTitle").textContent=`Reassign: ${title}`;

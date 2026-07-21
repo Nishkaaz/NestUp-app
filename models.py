@@ -156,6 +156,7 @@ class TaskPhoto(Base):
     kind = Column(String, default="task")  # task | subitem | punch_in | cant_do
     file_path = Column(String, nullable=False)
     taken_at = Column(DateTime, default=datetime.utcnow)  # server-side timestamp
+    flag = Column(String, default="ok")  # ok | flagged  (flag-as-fake review by management/admin)
 
 
 class StaffAttendance(Base):

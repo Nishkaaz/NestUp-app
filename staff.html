@@ -296,7 +296,7 @@ function renderHeader() {
   for (const d of (staff.duties || "").split(",").map(x => x.trim()).filter(Boolean)) {
     const c = document.createElement("span");
     c.className = "chip";
-    c.textContent = d;
+    c.textContent = dutyLabel(d);
     chips.appendChild(c);
   }
   document.getElementById("feedDate").textContent = new Date().toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" });
@@ -329,6 +329,8 @@ function isOverdue(task) {
 }
 
 const STATUS_ICON = { PENDING: "🔴", IN_PROGRESS: "🟡", DONE: "🟢", CANT_DO: "⛔" };
+const DUTY_HI = { chef: "रसोइया", housekeeping: "सफ़ाई", laundry: "धुलाई", warden: "वार्डन", technician: "तकनीशियन", management: "प्रबंधन" };
+const dutyLabel = d => (lang === "hi" ? (DUTY_HI[d] || d) : d);
 
 function renderFeed() {
   const list = document.getElementById("feedList");

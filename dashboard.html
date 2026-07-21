@@ -148,6 +148,25 @@
 
   .banner{ background: var(--surface); border:1px dashed var(--line); border-radius:12px; padding:16px 18px; font-size:13px; color:var(--text-dim); margin-bottom:20px; line-height:1.6; }
   .banner b{ color: var(--text); }
+
+  /* ---- Phase 4 admin tabs ---- */
+  .photo-grid{ display:grid; grid-template-columns:repeat(auto-fill,minmax(170px,1fr)); gap:12px; }
+  .photo-card{ background:var(--surface); border:1.5px solid var(--line); border-radius:12px; overflow:hidden; }
+  .photo-card.flagged{ border-color:var(--rose); box-shadow:0 0 0 3px rgba(240,87,122,.15); }
+  .photo-card img{ width:100%; height:150px; object-fit:cover; display:block; }
+  .photo-meta{ padding:9px 11px; font-size:12px; }
+  .photo-meta .pt{ font-weight:600; font-size:12.5px; }
+  .photo-meta .ps{ color:var(--text-dim); margin-top:2px; }
+  .photo-meta .mono{ color:var(--text-dim); }
+  .flag-badge{ display:inline-block; background:var(--rose-dim); color:var(--rose); border:1px solid var(--rose); border-radius:6px; font-size:10.5px; font-weight:700; padding:2px 7px; margin-top:5px; }
+  .perf-table{ width:100%; border-collapse:collapse; font-size:13px; }
+  .perf-table th{ text-align:left; color:var(--text-dim); font-size:11px; text-transform:uppercase; letter-spacing:.6px; padding:10px 12px; border-bottom:1px solid var(--line); }
+  .perf-table td{ padding:10px 12px; border-bottom:1px solid var(--line); }
+  .duty-chip{ display:inline-block; background:var(--surface-2); border:1px solid var(--line); border-radius:999px; padding:2px 10px; font-size:11px; color:var(--text-dim); margin:1px 2px; }
+  .duty-picks{ display:flex; gap:8px; flex-wrap:wrap; margin-bottom:14px; }
+  .duty-picks .pick{ border:1.5px solid var(--line); background:var(--surface-2); color:var(--text-dim); border-radius:8px; padding:6px 12px; cursor:pointer; font-size:12px; font-weight:600; }
+  .duty-picks .pick.on{ border-color:var(--accent); color:var(--accent); }
+  .att-thumb{ width:44px; height:44px; object-fit:cover; border-radius:8px; border:1px solid var(--line); }
 </style>
 </head>
 <body>
@@ -313,6 +332,74 @@
       </div>
       <div class="card" style="padding:0;" id="notifList"></div>
     </section>
+
+    <section class="view" id="view-admin-staff">
+      <div class="toolbar">
+        <h2>Staff</h2>
+        <div class="toolbar-actions">
+          <select id="staffBuildingPicker"></select>
+          <button class="btn" id="btnNewStaff">+ Add staff</button>
+          <button class="btn ghost small" id="btnRefreshStaff">&#8635; Refresh</button>
+        </div>
+      </div>
+      <div class="card" style="padding:0;" id="staffList"></div>
+    </section>
+
+    <section class="view" id="view-admin-templates">
+      <div class="toolbar">
+        <h2>Task Templates</h2>
+        <div class="toolbar-actions">
+          <select id="tplBuildingPicker"></select>
+          <button class="btn" id="btnNewTemplate">+ New template</button>
+          <button class="btn ghost small" id="btnRefreshTemplates">&#8635; Refresh</button>
+        </div>
+      </div>
+      <div class="card" style="padding:0;" id="adminTemplateList"></div>
+    </section>
+
+    <section class="view" id="view-admin-escalation">
+      <div class="toolbar">
+        <h2>Escalation Settings</h2>
+        <div class="toolbar-actions">
+          <select id="escBuildingPicker"></select>
+        </div>
+      </div>
+      <div class="card" id="escSettingsCard" style="max-width:520px;"></div>
+    </section>
+
+    <section class="view" id="view-admin-proofwall">
+      <div class="toolbar">
+        <h2>Proof Wall</h2>
+        <div class="toolbar-actions">
+          <select id="proofBuildingPicker"></select>
+          <input type="date" id="proofDate">
+          <button class="btn ghost small" id="btnRefreshProof">&#8635; Refresh</button>
+        </div>
+      </div>
+      <div id="proofGrid" class="photo-grid"></div>
+    </section>
+
+    <section class="view" id="view-admin-performance">
+      <div class="toolbar">
+        <h2>Staff Performance</h2>
+        <div class="toolbar-actions">
+          <select id="perfBuildingPicker"></select>
+          <input type="date" id="perfFrom">
+          <input type="date" id="perfTo">
+          <button class="btn ghost small" id="btnLoadPerf">&#8635; Load</button>
+          <button class="btn small" id="btnExportPerf">&#8681; Export CSV</button>
+        </div>
+      </div>
+      <div class="card" style="padding:0; overflow-x:auto;" id="perfTableWrap"></div>
+      <div class="toolbar" style="margin-top:26px;">
+        <h2>Staff Attendance</h2>
+        <div class="toolbar-actions">
+          <input type="date" id="attDate">
+          <button class="btn ghost small" id="btnLoadAtt">&#8635; Refresh</button>
+        </div>
+      </div>
+      <div class="card" style="padding:0;" id="staffAttList"></div>
+    </section>
   </main>
 </div>
 
@@ -442,6 +529,11 @@ const TAB_CONFIG = {
     { key:'admin-technicians', label:'Technicians' },
     { key:'admin-wardens', label:'Wardens' },
     { key:'admin-students', label:'Students' },
+    { key:'admin-staff', label:'Staff' },
+    { key:'admin-templates', label:'Task Templates' },
+    { key:'admin-escalation', label:'Escalation' },
+    { key:'admin-proofwall', label:'Proof Wall' },
+    { key:'admin-performance', label:'Performance' },
     { key:'admin-notifications', label:'Notifications' },
   ],
 };
@@ -501,6 +593,11 @@ async function routeLoad(viewKey){
   if(viewKey === 'admin-technicians') return loadTechniciansData().then(renderTechGrid);
   if(viewKey === 'admin-wardens') return loadWardensTab();
   if(viewKey === 'admin-students') return loadStudentsTab();
+  if(viewKey === 'admin-staff') return loadStaffTab();
+  if(viewKey === 'admin-templates') return loadTemplatesTab();
+  if(viewKey === 'admin-escalation') return loadEscalationTab();
+  if(viewKey === 'admin-proofwall') return loadProofWall();
+  if(viewKey === 'admin-performance') return loadPerformanceTab();
   if(viewKey === 'admin-notifications') return loadAdminNotifications();
 }
 
@@ -1193,6 +1290,337 @@ async function loadAdminNotifications(){
 async function adminMarkRead(id){ await api(`/notifications/${id}/read`, { method:'PATCH' }); loadAdminNotifications(); }
 el('#recipientPicker').addEventListener('change', loadAdminNotifications);
 el('#btnRefreshNotif').addEventListener('click', loadAdminNotifications);
+
+/* ================= PHASE 4: STAFF / TEMPLATES / ESCALATION / PROOF WALL / PERFORMANCE ================= */
+
+const DUTY_OPTIONS = ['chef','housekeeping','laundry','warden','technician','management'];
+const DAY_NAMES = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
+
+/* ---- Staff CRUD ---- */
+async function loadStaffTab(){
+  await loadOrgProperties();
+  fillBuildingPicker('#staffBuildingPicker');
+  renderStaffList();
+}
+async function renderStaffList(){
+  const propId = el('#staffBuildingPicker').value;
+  const wrap = el('#staffList');
+  if(!propId){ wrap.innerHTML = `<div class="empty"><b>No building selected</b></div>`; return; }
+  const people = await api('/staff?property_id=' + propId);
+  if(people.length === 0){ wrap.innerHTML = `<div class="empty"><b>No staff in this building</b>Add one with the button above.</div>`; return; }
+  wrap.innerHTML = people.map(s=>`
+    <div class="list-row">
+      <div class="lr-main">
+        <b>${esc(s.name)}</b> ${s.active!=='active' ? '<span class="flag-badge">INACTIVE</span>' : ''}
+        <div class="lr-sub">${(s.duties||'').split(',').filter(Boolean).map(d=>`<span class="duty-chip">${esc(d)}</span>`).join('')}</div>
+        <div class="lr-sub mono">${esc(s.phone) || 'no phone'}</div>
+      </div>
+      <div class="lr-actions">
+        <button class="btn small ghost" onclick="openStaffForm(${s.id})">Edit</button>
+        <button class="btn small ${s.active==='active'?'danger':'ghost'}" onclick="toggleStaffActive(${s.id},'${s.active}')">${s.active==='active'?'Deactivate':'Activate'}</button>
+      </div>
+    </div>`).join('');
+}
+function dutyPicksHTML(selected){
+  return DUTY_OPTIONS.map(d=>`<button type="button" class="pick${selected.includes(d)?' on':''}" data-duty="${d}" onclick="this.classList.toggle('on')">${d}</button>`).join('');
+}
+function pickedDuties(){
+  return els('#dutyPicks .pick.on').map(p=>p.dataset.duty).join(',');
+}
+function openStaffForm(staffId){
+  const propId = el('#staffBuildingPicker').value;
+  if(!propId){ toast('Add a building first', true); return; }
+  const open = (s)=>{
+    openModal(`
+      <h3>${s ? 'Edit staff' : 'Add staff'}</h3>
+      <div class="field"><label>Name</label><input type="text" id="staffName" value="${s ? esc(s.name) : ''}"></div>
+      <div class="field"><label>Phone</label><input type="text" id="staffPhone" value="${s ? esc(s.phone||'') : ''}"></div>
+      <div class="field"><label>Duties (pick all that apply)</label>
+        <div class="duty-picks" id="dutyPicks">${dutyPicksHTML(s ? (s.duties||'').split(',').map(x=>x.trim()) : [])}</div>
+      </div>
+      <div class="modal-actions">
+        <button class="btn ghost" onclick="closeModal()">Cancel</button>
+        <button class="btn" onclick="submitStaffForm(${staffId||'null'}, ${propId})">${s ? 'Save' : 'Add'}</button>
+      </div>
+    `);
+  };
+  if(staffId){ api('/staff/' + staffId).then(open); } else open(null);
+}
+async function submitStaffForm(staffId, propId){
+  const payload = {
+    name: el('#staffName').value.trim(),
+    phone: el('#staffPhone').value.trim(),
+    duties: pickedDuties(),
+  };
+  if(!payload.name){ toast('Name required', true); return; }
+  if(staffId){
+    await api('/staff/' + staffId, { method:'PATCH', body: JSON.stringify(payload) });
+    toast('Staff updated');
+  } else {
+    await api('/staff', { method:'POST', body: JSON.stringify({ ...payload, organization_id: SESSION.orgId, property_id: Number(propId) }) });
+    toast('Staff added');
+  }
+  closeModal();
+  renderStaffList();
+}
+async function toggleStaffActive(id, current){
+  await api('/staff/' + id, { method:'PATCH', body: JSON.stringify({ active: current==='active' ? 'inactive' : 'active' }) });
+  renderStaffList();
+}
+el('#staffBuildingPicker').addEventListener('change', renderStaffList);
+el('#btnRefreshStaff').addEventListener('click', loadStaffTab);
+el('#btnNewStaff').addEventListener('click', ()=>openStaffForm(null));
+
+/* ---- Task template CRUD ---- */
+async function loadTemplatesTab(){
+  await loadOrgProperties();
+  fillBuildingPicker('#tplBuildingPicker');
+  renderTemplateList();
+}
+async function renderTemplateList(){
+  const propId = el('#tplBuildingPicker').value;
+  const wrap = el('#adminTemplateList');
+  if(!propId){ wrap.innerHTML = `<div class="empty"><b>No building selected</b></div>`; return; }
+  const [templates, people] = await Promise.all([
+    api('/task-templates?property_id=' + propId),
+    api('/staff?property_id=' + propId),
+  ]);
+  if(templates.length === 0){ wrap.innerHTML = `<div class="empty"><b>No templates in this building</b>Create one with the button above.</div>`; return; }
+  wrap.innerHTML = templates.map(t=>{
+    let sublabels = [];
+    try{ sublabels = JSON.parse(t.subitem_labels || '[]'); }catch(e){}
+    const names = (t.staff_ids||'').split(',').filter(Boolean).map(id=>{
+      const s = people.find(x=>x.id==id); return s ? s.name : '#'+id;
+    }).join(', ');
+    const recur = t.recurrence_type==='weekly'
+      ? 'Weekly ' + (t.recurrence_days||'').split(',').filter(Boolean).map(d=>DAY_NAMES[+d]).join('/')
+      : t.recurrence_type==='custom' ? 'Custom dates' : 'Daily';
+    return `
+    <div class="list-row">
+      <div class="lr-main">
+        <b>${esc(t.icon||'🧹')} ${esc(t.title)}</b>
+        ${t.urgent==='yes' ? '<span class="flag-badge">⚡ URGENT</span>' : ''}
+        ${t.active!=='active' ? '<span class="flag-badge">PAUSED</span>' : ''}
+        <div class="lr-sub">${esc(names)} · ${esc(t.schedule_time)}–${esc(t.deadline_time)} · ${recur} · ${t.task_type}${sublabels.length?` (${sublabels.length} items)`:''}</div>
+      </div>
+      <div class="lr-actions">
+        <button class="btn small ghost" onclick='openTemplateForm(${JSON.stringify(t)})'>Edit</button>
+        <button class="btn small ghost" onclick="pauseTemplate(${t.id})">${t.active==='active'?'⏸ Pause':'▶ Resume'}</button>
+      </div>
+    </div>`;
+  }).join('');
+}
+async function pauseTemplate(id){
+  await api('/task-templates/' + id + '/pause', { method:'POST' });
+  renderTemplateList();
+}
+async function openTemplateForm(t){
+  const propId = el('#tplBuildingPicker').value;
+  if(!propId){ toast('Add a building first', true); return; }
+  const people = await api('/staff?property_id=' + propId);
+  const sublabels = t ? JSON.parse(t.subitem_labels || '[]') : [];
+  const staffIds = t ? (t.staff_ids||'').split(',').filter(Boolean).map(Number) : [];
+  const days = t && t.recurrence_days ? t.recurrence_days.split(',').filter(Boolean).map(Number) : [0,1,2,3,4,5];
+  openModal(`
+    <h3>${t ? 'Edit template' : 'New template'}</h3>
+    <div class="field"><label>Title</label><input type="text" id="tfTitle" value="${t ? esc(t.title) : ''}"></div>
+    <div class="field"><label>Icon (emoji)</label><input type="text" id="tfIcon" value="${t ? esc(t.icon||'🧹') : '🧹'}"></div>
+    <div class="field"><label>Task type</label>
+      <select id="tfType">
+        <option value="simple"${t&&t.task_type==='simple'?' selected':''}>Simple (photo)</option>
+        <option value="checklist"${t&&t.task_type==='checklist'?' selected':''}>Checklist (rooms)</option>
+        <option value="substeps"${t&&t.task_type==='substeps'?' selected':''}>Sub-steps (flow)</option>
+      </select>
+    </div>
+    <div class="field"><label>Sub-item labels (comma-separated; checklist/substeps)</label>
+      <input type="text" id="tfSubitems" value="${esc(sublabels.join(', '))}" placeholder="Room 201, Room 202, ..."></div>
+    <div class="field"><label>Appears at</label><input type="time" id="tfSchedule" value="${t ? t.schedule_time : '08:00'}"></div>
+    <div class="field"><label>Due by</label><input type="time" id="tfDeadline" value="${t ? t.deadline_time : '08:30'}"></div>
+    <div class="field"><label>Recurrence</label>
+      <select id="tfRecurrence" onchange="el('#tfDayRow').style.display=this.value==='weekly'?'block':'none'">
+        <option value="daily"${t&&t.recurrence_type==='daily'?' selected':''}>Daily</option>
+        <option value="weekly"${t&&t.recurrence_type==='weekly'?' selected':''}>Weekly (pick days)</option>
+      </select>
+    </div>
+    <div class="field" id="tfDayRow" style="display:${t&&t.recurrence_type==='weekly'?'block':'none'};"><label>Days</label>
+      <div class="duty-picks" id="tfDays">${DAY_NAMES.map((d,i)=>`<button type="button" class="pick${days.includes(i)?' on':''}" data-day="${i}" onclick="this.classList.toggle('on')">${d}</button>`).join('')}</div>
+    </div>
+    <div class="field"><label>Assign to</label>
+      <div class="duty-picks" id="tfStaff">${people.map(s=>`<button type="button" class="pick${staffIds.includes(s.id)?' on':''}" data-sid="${s.id}" onclick="this.classList.toggle('on')">${esc(s.name)}</button>`).join('')}</div>
+    </div>
+    <div class="field"><label>Photo proof</label>
+      <select id="tfPhotoReq"><option value="yes"${t&&t.photo_required==='yes'?' selected':''}>Required</option><option value="no"${t&&t.photo_required==='no'?' selected':''}>Not required</option></select></div>
+    <div class="field"><label>Photos needed</label><input type="number" id="tfPhotoCount" min="1" value="${t ? t.photo_count : 1}"></div>
+    <div class="field"><label>Staff reminder (min after due)</label><input type="number" id="tfReminder" value="${t ? t.reminder_minutes : 15}"></div>
+    <div class="field"><label>Escalate to mgmt (min)</label><input type="number" id="tfMgmt" value="${t ? t.escalate_mgmt_minutes : 30}"></div>
+    <div class="field"><label>Escalate to admin (min)</label><input type="number" id="tfAdmin" value="${t ? t.escalate_admin_minutes : 120}"></div>
+    <div class="field"><label>Urgent</label>
+      <select id="tfUrgent"><option value="no"${t&&t.urgent!=='yes'?' selected':''}>No</option><option value="yes"${t&&t.urgent==='yes'?' selected':''}>Yes — alert mgmt + admin in parallel</option></select></div>
+    <div class="modal-actions">
+      <button class="btn ghost" onclick="closeModal()">Cancel</button>
+      <button class="btn" onclick="submitTemplateForm(${t ? t.id : 'null'}, ${propId})">${t ? 'Save' : 'Create'}</button>
+    </div>
+  `);
+}
+async function submitTemplateForm(tplId, propId){
+  const body = {
+    title: el('#tfTitle').value.trim(),
+    icon: el('#tfIcon').value || '🧹',
+    staff_ids: els('#tfStaff .pick.on').map(p=>p.dataset.sid).join(','),
+    task_type: el('#tfType').value,
+    subitem_labels: el('#tfSubitems').value.split(',').map(x=>x.trim()).filter(Boolean),
+    schedule_time: el('#tfSchedule').value,
+    deadline_time: el('#tfDeadline').value,
+    recurrence_type: el('#tfRecurrence').value,
+    recurrence_days: el('#tfRecurrence').value==='weekly' ? els('#tfDays .pick.on').map(p=>p.dataset.day).join(',') : '',
+    photo_required: el('#tfPhotoReq').value,
+    photo_count: parseInt(el('#tfPhotoCount').value) || 1,
+    reminder_minutes: parseInt(el('#tfReminder').value) || 15,
+    escalate_mgmt_minutes: parseInt(el('#tfMgmt').value) || 30,
+    escalate_admin_minutes: parseInt(el('#tfAdmin').value) || 120,
+    urgent: el('#tfUrgent').value,
+  };
+  if(!body.title || !body.staff_ids){ toast('Title and at least one assignee required', true); return; }
+  if(tplId){
+    const future = confirm('Apply to ALL FUTURE occurrences?\n\nOK = all future · Cancel = today only');
+    await api(`/task-templates/${tplId}?scope=${future?'future':'today'}`, { method:'PATCH', body: JSON.stringify(body) });
+    toast(future ? 'Template updated (future occurrences)' : "Today's occurrence updated");
+  } else {
+    await api('/task-templates', { method:'POST', body: JSON.stringify({ ...body, organization_id: SESSION.orgId, property_id: Number(propId) }) });
+    await api('/task-templates/generate', { method:'POST' });
+    toast('Template created');
+  }
+  closeModal();
+  renderTemplateList();
+}
+el('#tplBuildingPicker').addEventListener('change', renderTemplateList);
+el('#btnRefreshTemplates').addEventListener('click', loadTemplatesTab);
+el('#btnNewTemplate').addEventListener('click', ()=>openTemplateForm(null));
+
+/* ---- Escalation settings ---- */
+async function loadEscalationTab(){
+  await loadOrgProperties();
+  fillBuildingPicker('#escBuildingPicker');
+  renderEscalationSettings();
+}
+async function renderEscalationSettings(){
+  const propId = el('#escBuildingPicker').value;
+  const card = el('#escSettingsCard');
+  if(!propId){ card.innerHTML = `<div class="empty"><b>No building selected</b></div>`; return; }
+  const s = await api('/buildings/' + propId + '/escalation-settings');
+  card.innerHTML = `
+    <div class="field"><label>Warden escalation tier (OFF = warden gets zero alerts)</label>
+      <select id="esWarden">
+        <option value="no"${s.warden_enabled!=='yes'?' selected':''}>OFF (default)</option>
+        <option value="yes"${s.warden_enabled==='yes'?' selected':''}>ON</option>
+      </select></div>
+    <div class="field"><label>Staff reminder (min after due — blank = template default)</label>
+      <input type="number" id="esReminder" value="${s.reminder_minutes ?? ''}"></div>
+    <div class="field"><label>Escalate to management (min — blank = template default)</label>
+      <input type="number" id="esMgmt" value="${s.escalate_mgmt_minutes ?? ''}"></div>
+    <div class="field"><label>Escalate to admin (min — blank = template default)</label>
+      <input type="number" id="esAdmin" value="${s.escalate_admin_minutes ?? ''}"></div>
+    <div class="modal-actions" style="margin-top:16px;">
+      <button class="btn" onclick="saveEscalationSettings(${propId})">Save</button>
+    </div>`;
+}
+async function saveEscalationSettings(propId){
+  const num = id => el(id).value === '' ? null : parseInt(el(id).value);
+  await api('/buildings/' + propId + '/escalation-settings', {
+    method:'PUT',
+    body: JSON.stringify({
+      warden_enabled: el('#esWarden').value,
+      reminder_minutes: num('#esReminder'),
+      escalate_mgmt_minutes: num('#esMgmt'),
+      escalate_admin_minutes: num('#esAdmin'),
+    }),
+  });
+  toast('Escalation settings saved');
+}
+el('#escBuildingPicker').addEventListener('change', renderEscalationSettings);
+
+/* ---- Proof Wall ---- */
+async function loadProofWall(){
+  await loadOrgProperties();
+  fillBuildingPicker('#proofBuildingPicker');
+  if(!el('#proofDate').value) el('#proofDate').value = todayStr();
+  renderProofWall();
+}
+async function renderProofWall(){
+  const propId = el('#proofBuildingPicker').value;
+  const date = el('#proofDate').value || todayStr();
+  const grid = el('#proofGrid');
+  if(!propId){ grid.innerHTML = `<div class="empty"><b>No building selected</b></div>`; return; }
+  const photos = await api(`/photos?date=${date}&property_id=${propId}`);
+  if(photos.length === 0){ grid.innerHTML = `<div class="empty"><b>No photos on ${esc(date)}</b></div>`; return; }
+  grid.innerHTML = photos.map(p=>`
+    <div class="photo-card${p.flag==='flagged'?' flagged':''}">
+      <img src="${API}/${esc(p.file_path)}" alt="" loading="lazy">
+      <div class="photo-meta">
+        <div class="pt">${esc(p.task_title || p.kind)}</div>
+        <div class="ps">${esc(p.staff_name)} · ${esc(p.kind)}</div>
+        <div class="mono">${new Date(p.taken_at).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})} · ${esc(date)}</div>
+        ${p.flag==='flagged' ? '<span class="flag-badge">⚑ FLAGGED</span>' : ''}
+        <div style="margin-top:7px;">
+          <button class="btn small ${p.flag==='flagged'?'ghost':'danger'}" onclick="togglePhotoFlag(${p.id},'${p.flag}')">${p.flag==='flagged'?'Unflag':'⚑ Flag as fake'}</button>
+        </div>
+      </div>
+    </div>`).join('');
+}
+async function togglePhotoFlag(id, current){
+  await api('/photos/' + id + '/flag', { method:'PATCH', body: JSON.stringify({ flag: current==='flagged' ? 'ok' : 'flagged' }) });
+  renderProofWall();
+}
+el('#proofBuildingPicker').addEventListener('change', renderProofWall);
+el('#proofDate').addEventListener('change', renderProofWall);
+el('#btnRefreshProof').addEventListener('click', renderProofWall);
+
+/* ---- Performance report + staff attendance ---- */
+async function loadPerformanceTab(){
+  await loadOrgProperties();
+  fillBuildingPicker('#perfBuildingPicker');
+  if(!el('#perfFrom').value) el('#perfFrom').value = todayStr();
+  if(!el('#perfTo').value) el('#perfTo').value = todayStr();
+  if(!el('#attDate').value) el('#attDate').value = todayStr();
+  renderPerformance();
+  renderStaffAttendance();
+}
+async function renderPerformance(){
+  const propId = el('#perfBuildingPicker').value;
+  const wrap = el('#perfTableWrap');
+  if(!propId){ wrap.innerHTML = `<div class="empty"><b>No building selected</b></div>`; return; }
+  const rows = await api(`/reports/staff-performance?property_id=${propId}&from_date=${el('#perfFrom').value}&to_date=${el('#perfTo').value}`);
+  if(rows.length === 0){ wrap.innerHTML = `<div class="empty"><b>No tasks in this range</b></div>`; return; }
+  wrap.innerHTML = `<table class="perf-table">
+    <tr><th>Staff</th><th>Assigned</th><th>Done</th><th>On time</th><th>Late</th><th>Missed</th><th>On-time %</th></tr>
+    ${rows.map(r=>`<tr><td><b>${esc(r.staff_name)}</b></td><td class="mono">${r.assigned}</td><td class="mono">${r.done}</td><td class="mono">${r.on_time}</td><td class="mono">${r.late}</td><td class="mono">${r.missed}</td><td class="mono"><b>${r.on_time_pct}%</b></td></tr>`).join('')}
+  </table>`;
+}
+function exportPerformanceCSV(){
+  const propId = el('#perfBuildingPicker').value;
+  if(!propId){ toast('Pick a building first', true); return; }
+  location.href = `/reports/staff-performance?property_id=${propId}&from_date=${el('#perfFrom').value}&to_date=${el('#perfTo').value}&format=csv`;
+}
+async function renderStaffAttendance(){
+  const propId = el('#perfBuildingPicker').value;
+  const wrap = el('#staffAttList');
+  if(!propId){ wrap.innerHTML = `<div class="empty"><b>No building selected</b></div>`; return; }
+  const rows = await api(`/staff-attendance?property_id=${propId}&date=${el('#attDate').value}`);
+  if(rows.length === 0){ wrap.innerHTML = `<div class="empty"><b>No punch-ins on this date</b></div>`; return; }
+  wrap.innerHTML = rows.map(r=>`
+    <div class="list-row">
+      ${r.photo_path ? `<img class="att-thumb" src="${API}/${esc(r.photo_path)}" alt="">` : ''}
+      <div class="lr-main">
+        <b>${esc(r.staff_name)}</b>
+        <div class="lr-sub">${(r.duties||'').split(',').filter(Boolean).map(d=>`<span class="duty-chip">${esc(d)}</span>`).join('')}</div>
+      </div>
+      <div class="lr-actions mono">${r.punched_in_at ? new Date(r.punched_in_at).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'}) : '—'}</div>
+    </div>`).join('');
+}
+el('#perfBuildingPicker').addEventListener('change', ()=>{ renderPerformance(); renderStaffAttendance(); });
+el('#btnLoadPerf').addEventListener('click', renderPerformance);
+el('#btnExportPerf').addEventListener('click', exportPerformanceCSV);
+el('#btnLoadAtt').addEventListener('click', renderStaffAttendance);
 
 bootFromSession();
 </script>

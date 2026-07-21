@@ -20,6 +20,16 @@ import uuid
 
 Base.metadata.create_all(bind=engine)
 
+# lightweight column migrations for tables created before new columns existed
+def ensure_column(table: str, column: str, ddl: str):
+    with engine.connect() as conn:
+        cols = [r[1] for r in conn.exec_driver_sql(f"PRAGMA table_info({table})")]
+        if column not in cols:
+            conn.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN {ddl}")
+            conn.commit()
+
+ensure_column("task_photos", "flag", "flag VARCHAR DEFAULT 'ok'")
+
 UPLOAD_DIR = os.path.join("uploads", "task_photos")
 os.makedirs(UPLOAD_DIR, exist_ok=True)
 
@@ -1246,3 +1256,137 @@ def page_management(request: Request, db: Session = Depends(get_db)):
     if "exceptions" not in compute_modules(user, db):
         return PlainTextResponse("403 — you don't have access to this module", status_code=403)
     return FileResponse("management.html")
+
+
+# ================= PHASE 4: ADMIN TABS + REPORTS =================
+class StaffUpdate(BaseModel):
+    name: str | None = None
+    phone: str | None = None
+    duties: str | None = None
+    property_id: int | None = None
+    active: str | None = None
+
+class FlagInput(BaseModel):
+    flag: str  # "flagged" | "ok"
+
+
+@app.patch("/staff/{staff_id}")
+def update_staff(staff_id: int, update: StaffUpdate, db: Session = Depends(get_db),
+                 user: AppUser = Depends(require_modules("admin"))):
+    staff = db.query(Staff).filter(Staff.id == staff_id).first()
+    if not staff:
+        return {"message": "Staff not found"}
+    for key, value in {k: v for k, v in update.dict().items() if v is not None}.items():
+        setattr(staff, key, value)
+    db.commit()
+    db.refresh(staff)
+    return staff
+
+
+@app.get("/photos")
+def list_photos(date: str, property_id: int | None = None, db: Session = Depends(get_db),
+                user: AppUser = Depends(require_modules("exceptions", "admin"))):
+    """Proof wall: photos taken on a date (server timestamp), newest first."""
+    photos = db.query(TaskPhoto).all()
+    rows = []
+    for p in photos:
+        if not p.taken_at or p.taken_at.date().isoformat() != date:
+            continue
+        staff = db.query(Staff).filter(Staff.id == p.staff_id).first()
+        inst = db.query(TaskInstance).filter(TaskInstance.id == p.instance_id).first() if p.instance_id else None
+        if property_id is not None:
+            pid = inst.property_id if inst else (staff.property_id if staff else None)
+            if pid != property_id:
+                continue
+        rows.append({
+            "id": p.id, "kind": p.kind, "file_path": p.file_path,
+            "taken_at": p.taken_at.isoformat(), "flag": p.flag or "ok",
+            "staff_id": p.staff_id, "staff_name": staff.name if staff else f"#{p.staff_id}",
+            "task_title": inst.title if inst else ("Punch-in" if p.kind == "punch_in" else None),
+        })
+    rows.sort(key=lambda r: r["taken_at"], reverse=True)
+    return rows
+
+
+@app.patch("/photos/{photo_id}/flag")
+def flag_photo(photo_id: int, data: FlagInput, db: Session = Depends(get_db),
+               user: AppUser = Depends(require_modules("exceptions", "admin"))):
+    photo = db.query(TaskPhoto).filter(TaskPhoto.id == photo_id).first()
+    if not photo:
+        return {"message": "Photo not found"}
+    photo.flag = "flagged" if data.flag == "flagged" else "ok"
+    db.commit()
+    db.refresh(photo)
+    if photo.flag == "flagged":
+        staff = db.query(Staff).filter(Staff.id == photo.staff_id).first()
+        send_notification(
+            recipient="management",
+            message=f"Photo #{photo.id} flagged as fake by {user.name} (staff: {staff.name if staff else photo.staff_id})"
+        )
+    return photo
+
+
+@app.get("/staff-attendance")
+def staff_attendance(property_id: int, date: str, db: Session = Depends(get_db),
+                     user: AppUser = Depends(require_modules("exceptions", "admin"))):
+    records = db.query(StaffAttendance).filter(StaffAttendance.date == date).all()
+    rows = []
+    for r in records:
+        staff = db.query(Staff).filter(Staff.id == r.staff_id).first()
+        if not staff or staff.property_id != property_id:
+            continue
+        photo = db.query(TaskPhoto).filter(TaskPhoto.id == r.photo_id).first() if r.photo_id else None
+        rows.append({
+            "staff_id": r.staff_id, "staff_name": staff.name, "duties": staff.duties,
+            "punched_in_at": r.punched_in_at.isoformat() if r.punched_in_at else None,
+            "photo_path": photo.file_path if photo else None,
+        })
+    rows.sort(key=lambda r: r["punched_in_at"] or "")
+    return rows
+
+
+@app.get("/reports/staff-performance")
+def staff_performance(property_id: int, from_date: str, to_date: str, format: str = "json",
+                      db: Session = Depends(get_db),
+                      user: AppUser = Depends(require_modules("exceptions", "admin"))):
+    """On-time % per person over a date range (inclusive). Missed = not done by end of day."""
+    instances = db.query(TaskInstance).filter(
+        TaskInstance.property_id == property_id,
+        TaskInstance.date >= from_date, TaskInstance.date <= to_date
+    ).all()
+    per_staff = {}
+    for inst in instances:
+        staff = db.query(Staff).filter(Staff.id == inst.staff_id).first()
+        name = staff.name if staff else f"#{inst.staff_id}"
+        row = per_staff.setdefault(inst.staff_id, {
+            "staff_id": inst.staff_id, "staff_name": name,
+            "assigned": 0, "done": 0, "on_time": 0, "late": 0, "missed": 0,
+        })
+        row["assigned"] += 1
+        deadline = datetime.fromisoformat(f"{inst.date}T{inst.deadline_time}:00")
+        if inst.status == "DONE":
+            row["done"] += 1
+            if inst.completed_at and inst.completed_at <= deadline:
+                row["on_time"] += 1
+            else:
+                row["late"] += 1
+        else:
+            row["missed"] += 1  # PENDING / IN_PROGRESS past the day / CANT_DO
+    report = []
+    for row in per_staff.values():
+        denom = row["done"] or 0
+        row["on_time_pct"] = round(100 * row["on_time"] / denom) if denom else 0
+        report.append(row)
+    report.sort(key=lambda r: r["staff_name"])
+
+    if format == "csv":
+        lines = ["staff_id,staff_name,assigned,done,on_time,late,missed,on_time_pct"]
+        for r in report:
+            lines.append(",".join(str(r[k]) for k in
+                         ["staff_id", "staff_name", "assigned", "done", "on_time", "late", "missed", "on_time_pct"]))
+        return Response(
+            content="\n".join(lines) + "\n",
+            media_type="text/csv",
+            headers={"Content-Disposition": f'attachment; filename="staff-performance_{from_date}_{to_date}.csv"'},
+        )
+    return report

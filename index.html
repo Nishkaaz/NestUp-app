@@ -103,7 +103,7 @@ const MODULES = {
 
 async function api(path, opts){
   const res = await fetch(path, { headers:{'Content-Type':'application/json'}, ...opts });
-  if(res.status === 401 && path !== "/auth/login"){ location.href = "/"; throw new Error("unauthorized"); }
+  // no 401 redirect here: this page IS the sign-in page, redirecting to "/" would loop
   const data = await res.json().catch(()=>({}));
   if(!res.ok) throw Object.assign(new Error(data.detail || res.statusText), { status: res.status });
   return data;

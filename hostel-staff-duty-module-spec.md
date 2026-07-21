@@ -170,11 +170,14 @@ Staff CRUD, template CRUD from UI, escalation settings UI, proof wall (gallery o
 - [ ] On-time % report exports correctly
 
 ### Phase 5 (OPTIONAL) — AI Photo Content Check
-After each photo upload, asynchronously call a vision AI API with a task-type-specific question: "Does this photo show a freshly prepared meal?" / "Does this photo show a clean, tidy room?". Verdicts: PASS or SUSPICIOUS. SUSPICIOUS photos are FLAGGED for human review on the Proof Wall — never auto-rejected, because lighting/angles cause false positives. The human makes the final call. Requires an API key in config; a config flag enables/disables the feature, and uploads must work normally when it is disabled.
+After each photo upload, asynchronously call a vision AI API with a task-type-specific question: "Does this photo show a freshly prepared meal?" / "Does this photo show a clean, tidy room?". Verdicts: PASS or SUSPICIOUS. SUSPICIOUS photos are FLAGGED for human review on the Proof Wall — never auto-rejected, because lighting/angles cause false positives. The human makes the final call.
+
+MULTI-TENANT REQUIREMENT (this is a paid add-on per customer): the AI check is enabled PER ORGANIZATION, not globally. Add an `ai_photo_check_enabled` boolean (and API key config) on the org. Admin toggles it per org from the Admin portal. Orgs with it off behave exactly as before — no AI calls, no cost. This lets the product be sold as: human proof wall included, AI verification as an optional add-on per hostel. Uploads must work normally for orgs with the flag off.
 **Acceptance checks:**
 - [ ] Uploading an unrelated photo (e.g., a blank wall) to a breakfast task gets flagged SUSPICIOUS
 - [ ] A real meal photo passes
 - [ ] Flagged photos appear highlighted on the Proof Wall
+- [ ] Per-org toggle works: org A (flag ON) gets AI checks, org B (flag OFF) uploads photos with zero AI calls
 - [ ] With no API key configured, everything still works, just without AI checks
 
 ---

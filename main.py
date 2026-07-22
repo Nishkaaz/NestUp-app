@@ -8,7 +8,7 @@ from database import engine, SessionLocal
 from models import (Base, Ticket, Technician, Notification, Student, AttendanceRecord,
                     Organization, Property, Warden, Staff, TaskTemplate, TaskInstance,
                     TaskSubitem, TaskPhoto, StaffAttendance, BuildingSettings, EscalationLog,
-                    AppUser, AuthSession)
+                    AppUser, AuthSession, Room, FeeRecord)
 from llm_extractor import extract_complaint_details, analyze_feedback
 from notifications import send_notification
 from datetime import datetime, date, timedelta
@@ -746,8 +746,10 @@ def user_roles(user: AppUser, db: Session) -> set:
 def compute_modules(user: AppUser, db: Session) -> list:
     roles = user_roles(user, db)
     if "admin" in roles:
-        return ["my-complaints", "my-attendance", "ticket-inbox", "my-tasks",
-                "roll-call", "late-arrivals", "records", "exceptions", "admin"]
+        # Phase 7: the admin is not a resident — oversight views + management tabs only,
+        # never personal tiles (My Complaints / My Attendance / Ticket Inbox / Today's Work)
+        return ["ov-attendance", "ov-maintenance", "ov-fees", "ov-housekeeping",
+                "ov-vacancy", "admin"]
     modules = []
     if "student" in roles:
         modules += ["my-complaints", "my-attendance"]
@@ -1395,3 +1397,227 @@ def staff_performance(property_id: int, from_date: str, to_date: str, format: st
             headers={"Content-Disposition": f'attachment; filename="staff-performance_{from_date}_{to_date}.csv"'},
         )
     return report
+
+
+# ================= PHASE 7: ADMIN OVERSIGHT VIEWS =================
+# The admin is not a resident — these are org-wide oversight tables, each
+# filtered server-side by building (property_id) AND status together.
+
+MAINTENANCE_STATUS_MAP = {
+    "pending": ["NEW", "PENDING_ACCEPTANCE"],
+    "accepted": ["ASSIGNED"],
+    "in_progress": ["REOPENED"],
+    "resolved": ["RESOLVED", "CLOSED"],
+    "escalated": ["UNASSIGNED_ESCALATE"],
+    # "rejected" is handled separately: tickets at least one technician rejected
+}
+
+
+def admin_org_properties(user: AppUser, db: Session):
+    return db.query(Property).filter(Property.organization_id == user.organization_id).all()
+
+
+@app.get("/app/oversight")
+def page_oversight(request: Request, db: Session = Depends(get_db)):
+    user = get_session_user(request, db)
+    if not user:
+        return RedirectResponse("/")
+    allowed = compute_modules(user, db)
+    if not any(k in allowed for k in ("ov-attendance", "ov-maintenance", "ov-fees",
+                                      "ov-housekeeping", "ov-vacancy")):
+        return PlainTextResponse("403 — you don't have access to this module", status_code=403)
+    return FileResponse("oversight.html", headers=NO_CACHE)
+
+
+@app.get("/admin/overview/attendance")
+def overview_attendance(date: str | None = None, property_id: int | None = None,
+                        status: str = "all", db: Session = Depends(get_db),
+                        user: AppUser = Depends(require_modules("ov-attendance"))):
+    """Rows: student, room, building, status, time — for a date (default today)."""
+    target = date or datetime.now().date().isoformat()
+    props = admin_org_properties(user, db)
+    if property_id is not None:
+        props = [p for p in props if p.id == property_id]
+    prop_names = {p.id: p.name for p in props}
+    students = db.query(Student).filter(Student.property_id.in_(prop_names.keys())).all()
+    records = {r.student_id: r for r in db.query(AttendanceRecord).filter(
+        AttendanceRecord.student_id.in_([s.id for s in students]),
+        AttendanceRecord.date == target
+    ).all()} if students else {}
+    status = status.lower()
+    rows = []
+    for s in students:
+        rec = records.get(s.id)
+        row_status = rec.status if rec else "NOT_MARKED"
+        if status == "present" and row_status != "PRESENT":
+            continue
+        if status == "absent" and row_status != "ABSENT":
+            continue
+        if status == "late" and row_status != "LATE":
+            continue
+        rows.append({
+            "student_id": s.id, "student": s.name, "room": s.room_number,
+            "building": prop_names.get(s.property_id), "status": row_status,
+            "time": rec.arrival_time if rec else None,
+        })
+    rows.sort(key=lambda r: (r["building"] or "", r["room"], r["student"]))
+    return rows
+
+
+@app.get("/admin/overview/maintenance")
+def overview_maintenance(property_id: int | None = None, status: str = "all",
+                         db: Session = Depends(get_db),
+                         user: AppUser = Depends(require_modules("ov-maintenance"))):
+    """Rows: ticket, room, building, category, technician, age."""
+    props = admin_org_properties(user, db)
+    if property_id is not None:
+        props = [p for p in props if p.id == property_id]
+    prop_names = {p.id: p.name for p in props}
+    tickets = db.query(Ticket).filter(Ticket.property_id.in_(prop_names.keys()))
+    status = status.lower()
+    if status in MAINTENANCE_STATUS_MAP:
+        tickets = tickets.filter(Ticket.status.in_(MAINTENANCE_STATUS_MAP[status]))
+    elif status == "rejected":
+        tickets = tickets.filter(Ticket.rejected_technician_ids != "")
+    tickets = tickets.order_by(Ticket.created_at.desc()).all()
+    technicians = {t.id: t.name for t in db.query(Technician).filter(
+        Technician.organization_id == user.organization_id).all()}
+    now = datetime.utcnow()
+    rows = []
+    for t in tickets:
+        age_days = (now - t.created_at).days if t.created_at else 0
+        rows.append({
+            "ticket_id": t.id, "room": t.room_number,
+            "building": prop_names.get(t.property_id),
+            "category": t.category, "description": t.description,
+            "technician": technicians.get(t.technician_id, "—"),
+            "status": t.status, "age_days": age_days,
+        })
+    return rows
+
+
+@app.get("/admin/overview/fees")
+def overview_fees(property_id: int | None = None, status: str = "all",
+                  db: Session = Depends(get_db),
+                  user: AppUser = Depends(require_modules("ov-fees"))):
+    """Rows: student, building, room/bed, amount, due date. OVERDUE = unpaid past due date."""
+    props = admin_org_properties(user, db)
+    if property_id is not None:
+        props = [p for p in props if p.id == property_id]
+    prop_names = {p.id: p.name for p in props}
+    records = db.query(FeeRecord).filter(FeeRecord.property_id.in_(prop_names.keys())).all()
+    students = {s.id: s for s in db.query(Student).filter(
+        Student.property_id.in_(prop_names.keys())).all()}
+    today = datetime.now().date().isoformat()
+    status = status.lower()
+    rows = []
+    for r in records:
+        derived = "PAID" if r.status == "PAID" else ("OVERDUE" if r.due_date < today else "PENDING")
+        if status != "all" and derived.lower() != status:
+            continue
+        student = students.get(r.student_id)
+        rows.append({
+            "fee_id": r.id, "student": student.name if student else f"#{r.student_id}",
+            "building": prop_names.get(r.property_id),
+            "room": student.room_number if student else "—",
+            "label": r.label, "amount": r.amount, "due_date": r.due_date,
+            "status": derived, "paid_date": r.paid_date,
+        })
+    rows.sort(key=lambda r: (r["building"] or "", r["due_date"]))
+    return rows
+
+
+@app.get("/admin/overview/housekeeping")
+def overview_housekeeping(date: str | None = None, property_id: int | None = None,
+                          status: str = "all", db: Session = Depends(get_db),
+                          user: AppUser = Depends(require_modules("ov-housekeeping"))):
+    """Today's task instances. Rows: staff, task, building, status, photo link."""
+    target = date or datetime.now().date().isoformat()
+    props = admin_org_properties(user, db)
+    if property_id is not None:
+        props = [p for p in props if p.id == property_id]
+    prop_names = {p.id: p.name for p in props}
+    instances = db.query(TaskInstance).filter(
+        TaskInstance.property_id.in_(prop_names.keys()),
+        TaskInstance.date == target
+    ).order_by(TaskInstance.schedule_time).all()
+    now = datetime.now()
+    status = status.lower()
+    rows = []
+    for inst in instances:
+        if inst.status == "DONE":
+            derived = "DONE"
+        elif inst.status == "CANT_DO":
+            derived = "CANT_DO"
+        else:
+            deadline = datetime.fromisoformat(f"{inst.date}T{inst.deadline_time}:00")
+            derived = "OVERDUE" if now > deadline else "PENDING"
+        if status != "all" and derived.lower() != status.replace(" ", "_"):
+            continue
+        staff = db.query(Staff).filter(Staff.id == inst.staff_id).first()
+        photo = db.query(TaskPhoto).filter(TaskPhoto.instance_id == inst.id).first()
+        rows.append({
+            "instance_id": inst.id, "staff": staff.name if staff else f"#{inst.staff_id}",
+            "task": f"{inst.icon} {inst.title}", "building": prop_names.get(inst.property_id),
+            "schedule_time": inst.schedule_time, "deadline": inst.deadline_time,
+            "status": derived, "cant_do_reason": inst.cant_do_reason,
+            "photo": photo.file_path if photo else None,
+        })
+    return rows
+
+
+def synthesize_beds(room: Room, occupants: list) -> list:
+    """Bed slots (A/B/C…) derived from capacity vs current occupants.
+
+    Placeholder for Phase 6A-pre: once a real beds table exists, only this
+    function (and its caller) switches to reading bed rows — the vacancy
+    response shape stays the same.
+    """
+    beds = []
+    for i in range(room.capacity):
+        label = chr(ord("A") + i)
+        occupant = occupants[i] if i < len(occupants) else None
+        beds.append({
+            "bed": label,
+            "status": "OCCUPIED" if occupant else "AVAILABLE",
+            "occupant": occupant.name if occupant else None,
+        })
+    # more occupants than capacity: surface them instead of dropping them
+    for extra in occupants[room.capacity:]:
+        beds.append({"bed": "?", "status": "OCCUPIED", "occupant": extra.name})
+    return beds
+
+
+@app.get("/admin/overview/vacancy")
+def overview_vacancy(property_id: int | None = None, db: Session = Depends(get_db),
+                     user: AppUser = Depends(require_modules("ov-vacancy"))):
+    """Per building: total/occupied/empty beds + drill-down to which room/bed is empty."""
+    props = admin_org_properties(user, db)
+    if property_id is not None:
+        props = [p for p in props if p.id == property_id]
+    result = []
+    for p in props:
+        rooms = db.query(Room).filter(Room.property_id == p.id).order_by(Room.room_number).all()
+        students = db.query(Student).filter(Student.property_id == p.id).all()
+        by_room = {}
+        for s in students:
+            by_room.setdefault(s.room_number, []).append(s)
+        total = occupied = 0
+        room_rows = []
+        for room in rooms:
+            occupants = sorted(by_room.get(room.room_number, []), key=lambda s: s.id)
+            beds = synthesize_beds(room, occupants)
+            occ = sum(1 for b in beds if b["status"] == "OCCUPIED")
+            total += room.capacity
+            occupied += occ
+            room_rows.append({
+                "room_id": room.id, "room": room.room_number, "floor": room.floor,
+                "room_type": room.room_type, "capacity": room.capacity,
+                "occupied": occ, "empty": max(room.capacity - occ, 0), "beds": beds,
+            })
+        result.append({
+            "property_id": p.id, "building": p.name,
+            "total_beds": total, "occupied": occupied, "empty": max(total - occupied, 0),
+            "rooms": room_rows,
+        })
+    return result

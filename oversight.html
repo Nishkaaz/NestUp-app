@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Hostel Ops — Admin Oversight</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&family=IBM+Plex+Mono:wght@500;600&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --bg:#12161f; --surface:#1a202c; --surface-2:#212838; --line:#2a3244;
+    --text:#e7eaf1; --text-dim:#8b93a7; --accent:#2dd4bf; --accent-dim:#1a4a45;
+    --amber:#f0b429; --amber-dim:#3d3218; --rose:#f0577a; --rose-dim:#3d1e28;
+    --green:#34d399; --green-dim:#14332a; --violet:#a78bfa; --violet-dim:#2c2645;
+  }
+  *{ box-sizing:border-box; }
+  body{ margin:0; background:var(--bg); color:var(--text); font-family:'Inter',sans-serif; -webkit-font-smoothing:antialiased; }
+  h1,h2,h3,.brand,.tab,.stat-num{ font-family:'Space Grotesk',sans-serif; }
+
+  header{ display:flex; align-items:center; justify-content:space-between; padding:16px 28px; border-bottom:1px solid var(--line); background:linear-gradient(180deg,#151b26,#12161f); position:sticky; top:0; z-index:10; flex-wrap:wrap; gap:12px; }
+  .brand{ display:flex; align-items:center; gap:10px; font-weight:700; font-size:18px; }
+  .brand .dot{ width:10px; height:10px; border-radius:2px; background:var(--accent); transform:rotate(45deg); box-shadow:0 0 12px var(--accent); }
+  .brand small{ display:block; font-family:'Inter'; font-weight:400; color:var(--text-dim); font-size:11.5px; text-transform:uppercase; letter-spacing:.4px; margin-top:2px; }
+  nav{ display:flex; gap:4px; background:var(--surface); padding:4px; border-radius:10px; border:1px solid var(--line); flex-wrap:wrap; }
+  .tab{ padding:8px 16px; border-radius:7px; font-size:13.5px; font-weight:600; color:var(--text-dim); cursor:pointer; border:none; background:transparent; transition:.15s; }
+  .tab.active{ background:var(--surface-2); color:var(--text); box-shadow:inset 0 0 0 1px var(--line); }
+  .tab:hover:not(.active){ color:var(--text); }
+  .home-link{ color:var(--text-dim); font-size:13px; text-decoration:none; border:1px solid var(--line); padding:8px 14px; border-radius:8px; }
+  .home-link:hover{ color:var(--text); border-color:var(--accent); }
+
+  main{ max-width:1180px; margin:0 auto; padding:26px 28px 80px; }
+  .view{ display:none; } .view.active{ display:block; animation:fadeIn .25s ease; }
+  @keyframes fadeIn{ from{opacity:0; transform:translateY(4px);} to{opacity:1; transform:none;} }
+
+  .toolbar{ display:flex; align-items:center; gap:10px; margin-bottom:16px; flex-wrap:wrap; }
+  .toolbar h2{ font-size:19px; margin:0; margin-right:auto; }
+  .toolbar label{ font-size:12px; color:var(--text-dim); font-weight:600; }
+  select, input{ background:var(--surface-2); border:1px solid var(--line); color:var(--text); padding:8px 11px; border-radius:8px; font-size:13px; font-family:inherit; }
+  select:focus, input:focus{ outline:none; border-color:var(--accent); }
+  input[type="date"]{ color-scheme:dark; }
+
+  table{ width:100%; border-collapse:collapse; background:var(--surface); border:1px solid var(--line); border-radius:12px; overflow:hidden; }
+  th{ text-align:left; font-size:11.5px; text-transform:uppercase; letter-spacing:.5px; color:var(--text-dim); padding:11px 14px; border-bottom:1px solid var(--line); background:var(--surface-2); }
+  td{ padding:11px 14px; font-size:13.5px; border-bottom:1px solid var(--line); }
+  tr:last-child td{ border-bottom:none; }
+  .empty{ padding:30px; text-align:center; color:var(--text-dim); background:var(--surface); border:1px solid var(--line); border-radius:12px; font-size:14px; }
+
+  .badge{ display:inline-block; padding:3px 10px; border-radius:20px; font-size:11.5px; font-weight:700; letter-spacing:.3px; }
+  .b-green{ background:var(--green-dim); color:var(--green); }
+  .b-amber{ background:var(--amber-dim); color:var(--amber); }
+  .b-rose{ background:var(--rose-dim); color:var(--rose); }
+  .b-violet{ background:var(--violet-dim); color:var(--violet); }
+  .b-dim{ background:var(--surface-2); color:var(--text-dim); }
+  .photo-link{ color:var(--accent); font-size:12.5px; text-decoration:none; }
+  .photo-link:hover{ text-decoration:underline; }
+
+  .bldg-card{ background:var(--surface); border:1px solid var(--line); border-radius:14px; margin-bottom:14px; overflow:hidden; }
+  .bldg-head{ display:flex; align-items:center; gap:18px; padding:16px 18px; cursor:pointer; }
+  .bldg-head:hover{ background:var(--surface-2); }
+  .bldg-name{ font-family:'Space Grotesk'; font-weight:700; font-size:16px; margin-right:auto; }
+  .stat{ text-align:center; min-width:74px; }
+  .stat-num{ font-size:22px; font-weight:700; }
+  .stat-label{ font-size:10.5px; color:var(--text-dim); text-transform:uppercase; letter-spacing:.5px; }
+  .bldg-body{ display:none; border-top:1px solid var(--line); padding:14px 18px; }
+  .bldg-card.open .bldg-body{ display:block; }
+  .chev{ color:var(--text-dim); transition:.15s; }
+  .bldg-card.open .chev{ transform:rotate(90deg); }
+  .room-block{ margin-bottom:14px; }
+  .room-title{ font-weight:600; font-size:13.5px; margin-bottom:8px; }
+  .room-title span{ color:var(--text-dim); font-weight:400; font-size:12px; }
+  .beds{ display:flex; gap:8px; flex-wrap:wrap; }
+  .bed{ min-width:110px; padding:9px 12px; border-radius:10px; border:1.5px solid var(--line); font-size:12.5px; }
+  .bed-avail{ border-color:var(--green); background:var(--green-dim); }
+  .bed-occ{ border-color:var(--line); background:var(--surface-2); color:var(--text-dim); }
+  .bed b{ display:block; font-size:13px; margin-bottom:2px; }
+  .bed-avail b{ color:var(--green); }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><span class="dot"></span><div>Hostel Ops<small>Admin Oversight</small></div></div>
+  <nav id="tabs">
+    <button class="tab" data-view="attendance">Attendance</button>
+    <button class="tab" data-view="maintenance">Maintenance</button>
+    <button class="tab" data-view="fees">Fees</button>
+    <button class="tab" data-view="housekeeping">Housekeeping</button>
+    <button class="tab" data-view="vacancy">Vacancy</button>
+  </nav>
+  <a class="home-link" href="/">← Home</a>
+</header>
+
+<main>
+  <section class="view" id="view-attendance">
+    <div class="toolbar">
+      <h2>Attendance Overview</h2>
+      <label>Building</label><select class="bldg-filter" data-view="attendance"></select>
+      <label>Status</label>
+      <select id="attStatus">
+        <option value="all">All</option><option value="present">Present</option>
+        <option value="absent">Absent</option><option value="late">Late comers</option>
+      </select>
+      <label>Date</label><input type="date" id="attDate">
+    </div>
+    <div id="attBody"></div>
+  </section>
+
+  <section class="view" id="view-maintenance">
+    <div class="toolbar">
+      <h2>Maintenance Overview</h2>
+      <label>Building</label><select class="bldg-filter" data-view="maintenance"></select>
+      <label>Status</label>
+      <select id="mntStatus">
+        <option value="all">All</option><option value="pending">Pending</option>
+        <option value="accepted">Accepted</option><option value="in_progress">In Progress</option>
+        <option value="resolved">Resolved</option><option value="rejected">Rejected</option>
+        <option value="escalated">Escalated</option>
+      </select>
+    </div>
+    <div id="mntBody"></div>
+  </section>
+
+  <section class="view" id="view-fees">
+    <div class="toolbar">
+      <h2>Fees Overview</h2>
+      <label>Building</label><select class="bldg-filter" data-view="fees"></select>
+      <label>Status</label>
+      <select id="feeStatus">
+        <option value="all">All</option><option value="paid">Paid</option>
+        <option value="pending">Pending</option><option value="overdue">Overdue</option>
+      </select>
+    </div>
+    <div id="feeBody"></div>
+  </section>
+
+  <section class="view" id="view-housekeeping">
+    <div class="toolbar">
+      <h2>Housekeeping Overview</h2>
+      <label>Building</label><select class="bldg-filter" data-view="housekeeping"></select>
+      <label>Status</label>
+      <select id="hkStatus">
+        <option value="all">All</option><option value="done">Done</option>
+        <option value="pending">Pending</option><option value="overdue">Overdue</option>
+        <option value="cant_do">Can't Do</option>
+      </select>
+      <label>Date</label><input type="date" id="hkDate">
+    </div>
+    <div id="hkBody"></div>
+  </section>
+
+  <section class="view" id="view-vacancy">
+    <div class="toolbar">
+      <h2>Vacancy Overview</h2>
+      <label>Building</label><select class="bldg-filter" data-view="vacancy"></select>
+    </div>
+    <div id="vacBody"></div>
+  </section>
+</main>
+
+<script>
+let ORG_ID = null;
+const filters = { attendance:{}, maintenance:{}, fees:{}, housekeeping:{}, vacancy:{} };
+const today = new Date().toLocaleDateString('en-CA'); // YYYY-MM-DD local
+
+async function api(path){
+  const res = await fetch(path);
+  if(res.status === 401){ location.href = "/"; throw new Error("unauthorized"); }
+  if(!res.ok) throw new Error((await res.json().catch(()=>({}))).detail || res.statusText);
+  return res.json();
+}
+
+function badge(status){
+  const map = {
+    PRESENT:"b-green", DONE:"b-green", PAID:"b-green", AVAILABLE:"b-green",
+    LATE:"b-amber", PENDING:"b-amber", PENDING_ACCEPTANCE:"b-amber", NEW:"b-amber",
+    ASSIGNED:"b-violet", REOPENED:"b-violet", CANT_DO:"b-violet",
+    ABSENT:"b-rose", OVERDUE:"b-rose", UNASSIGNED_ESCALATE:"b-rose",
+    RESOLVED:"b-green", CLOSED:"b-dim", NOT_MARKED:"b-dim",
+  };
+  const label = status.replace(/_/g, " ");
+  return `<span class="badge ${map[status] || "b-dim"}">${label}</span>`;
+}
+
+function table(headers, rows){
+  if(!rows.length) return `<div class="empty">No rows match these filters.</div>`;
+  return `<table><thead><tr>${headers.map(h=>`<th>${h}</th>`).join("")}</tr></thead>
+    <tbody>${rows.join("")}</tbody></table>`;
+}
+
+function qs(view){
+  const p = new URLSearchParams();
+  const b = document.querySelector(`.bldg-filter[data-view="${view}"]`).value;
+  if(b) p.set("property_id", b);
+  return p;
+}
+
+async function loadAttendance(){
+  const p = qs("attendance");
+  p.set("status", document.getElementById("attStatus").value);
+  p.set("date", document.getElementById("attDate").value);
+  const rows = await api("/admin/overview/attendance?" + p);
+  document.getElementById("attBody").innerHTML = table(
+    ["Student","Room","Building","Status","Time"],
+    rows.map(r=>`<tr><td>${r.student}</td><td>${r.room}</td><td>${r.building}</td>
+      <td>${badge(r.status)}</td><td>${r.time || "—"}</td></tr>`));
+}
+
+async function loadMaintenance(){
+  const p = qs("maintenance");
+  p.set("status", document.getElementById("mntStatus").value);
+  const rows = await api("/admin/overview/maintenance?" + p);
+  document.getElementById("mntBody").innerHTML = table(
+    ["Ticket","Room","Building","Category","Technician","Status","Age"],
+    rows.map(r=>`<tr><td>#${r.ticket_id}</td><td>${r.room}</td><td>${r.building}</td>
+      <td>${r.category || "—"}</td><td>${r.technician}</td><td>${badge(r.status)}</td>
+      <td>${r.age_days}d</td></tr>`));
+}
+
+async function loadFees(){
+  const p = qs("fees");
+  p.set("status", document.getElementById("feeStatus").value);
+  const rows = await api("/admin/overview/fees?" + p);
+  document.getElementById("feeBody").innerHTML = table(
+    ["Student","Building","Room/Bed","Fee","Amount","Due Date","Status"],
+    rows.map(r=>`<tr><td>${r.student}</td><td>${r.building}</td><td>${r.room}</td>
+      <td>${r.label}</td><td>₹${r.amount.toLocaleString("en-IN")}</td><td>${r.due_date}</td>
+      <td>${badge(r.status)}</td></tr>`));
+}
+
+async function loadHousekeeping(){
+  const p = qs("housekeeping");
+  p.set("status", document.getElementById("hkStatus").value);
+  p.set("date", document.getElementById("hkDate").value);
+  const rows = await api("/admin/overview/housekeeping?" + p);
+  document.getElementById("hkBody").innerHTML = table(
+    ["Staff","Task","Building","Slot","Status","Photo"],
+    rows.map(r=>`<tr><td>${r.staff}</td><td>${r.task}</td><td>${r.building}</td>
+      <td>${r.schedule_time} – ${r.deadline}</td>
+      <td>${badge(r.status)}${r.cant_do_reason ? ` <span style="color:var(--text-dim);font-size:12px">(${r.cant_do_reason})</span>` : ""}</td>
+      <td>${r.photo ? `<a class="photo-link" href="/${r.photo}" target="_blank">view photo</a>` : "—"}</td></tr>`));
+}
+
+async function loadVacancy(){
+  const p = qs("vacancy");
+  const buildings = await api("/admin/overview/vacancy?" + p);
+  const body = document.getElementById("vacBody");
+  if(!buildings.length){ body.innerHTML = `<div class="empty">No buildings found.</div>`; return; }
+  body.innerHTML = buildings.map((b,i)=>`
+    <div class="bldg-card${i===0 ? " open" : ""}" data-bldg="${b.property_id}">
+      <div class="bldg-head">
+        <span class="chev">▶</span>
+        <div class="bldg-name">${b.building}</div>
+        <div class="stat"><div class="stat-num">${b.total_beds}</div><div class="stat-label">Total beds</div></div>
+        <div class="stat"><div class="stat-num" style="color:var(--text-dim)">${b.occupied}</div><div class="stat-label">Occupied</div></div>
+        <div class="stat"><div class="stat-num" style="color:var(--green)">${b.empty}</div><div class="stat-label">Empty</div></div>
+      </div>
+      <div class="bldg-body">
+        ${b.rooms.length ? b.rooms.map(rm=>`
+          <div class="room-block">
+            <div class="room-title">Room ${rm.room} <span>floor ${rm.floor} · ${rm.room_type} · ${rm.occupied}/${rm.capacity} occupied</span></div>
+            <div class="beds">${rm.beds.map(bd=>`
+              <div class="bed ${bd.status === "AVAILABLE" ? "bed-avail" : "bed-occ"}">
+                <b>Bed ${bd.bed}</b>${bd.status === "AVAILABLE" ? "Empty" : bd.occupant}
+              </div>`).join("")}</div>
+          </div>`).join("") : `<div class="empty">No rooms recorded for this building yet.</div>`}
+      </div>
+    </div>`).join("");
+  body.querySelectorAll(".bldg-head").forEach(h =>
+    h.addEventListener("click", () => h.parentElement.classList.toggle("open")));
+}
+
+const LOADERS = { attendance:loadAttendance, maintenance:loadMaintenance, fees:loadFees,
+                  housekeeping:loadHousekeeping, vacancy:loadVacancy };
+
+function switchView(view){
+  if(!LOADERS[view]) view = "attendance";
+  document.querySelectorAll(".tab").forEach(t => t.classList.toggle("active", t.dataset.view === view));
+  document.querySelectorAll(".view").forEach(v => v.classList.toggle("active", v.id === "view-" + view));
+  LOADERS[view]();
+}
+
+document.querySelectorAll(".tab").forEach(t =>
+  t.addEventListener("click", () => { location.hash = t.dataset.view; }));
+window.addEventListener("hashchange", () => switchView(location.hash.slice(1)));
+
+["attStatus","mntStatus","feeStatus","hkStatus","attDate","hkDate"].forEach(id =>
+  document.getElementById(id).addEventListener("change", () => {
+    const view = document.querySelector(".tab.active").dataset.view;
+    LOADERS[view]();
+  }));
+
+(async function boot(){
+  const me = await api("/auth/me");
+  ORG_ID = me.organization && me.organization.id;
+  const props = ORG_ID ? await api(`/organizations/${ORG_ID}/properties`) : [];
+  document.querySelectorAll(".bldg-filter").forEach(sel => {
+    sel.innerHTML = `<option value="">All Buildings</option>` +
+      props.map(p=>`<option value="${p.id}">${p.name}</option>`).join("");
+    sel.addEventListener("change", () => LOADERS[sel.dataset.view]());
+  });
+  document.getElementById("attDate").value = today;
+  document.getElementById("hkDate").value = today;
+  switchView(location.hash.slice(1) || "attendance");
+})();
+</script>
+</body>
+</html>

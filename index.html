@@ -99,6 +99,11 @@ const MODULES = {
   "records":        { icon:"🗂️", title:"Records",         desc:"Attendance records for your building",     href:"/app/dashboard#warden-records" },
   "exceptions":     { icon:"⚠️", title:"Exceptions",      desc:"Overdue tasks, can't-do reports, absent staff", href:"/app/management" },
   "admin":          { icon:"🛠️", title:"Admin",           desc:"Tickets, buildings, people, notifications", href:"/app/dashboard#admin-tickets" },
+  "ov-attendance":   { icon:"📅", title:"Attendance Overview",   desc:"Who is present, absent or late — by building", href:"/app/oversight#attendance" },
+  "ov-maintenance":  { icon:"🔧", title:"Maintenance Overview",  desc:"All tickets across buildings by status",       href:"/app/oversight#maintenance" },
+  "ov-fees":         { icon:"💰", title:"Fees Overview",         desc:"Paid, pending and overdue fees by building",   href:"/app/oversight#fees" },
+  "ov-housekeeping": { icon:"🧹", title:"Housekeeping Overview", desc:"Today's staff tasks and photo proof",          href:"/app/oversight#housekeeping" },
+  "ov-vacancy":      { icon:"🛏️", title:"Vacancy Overview",      desc:"Occupied and empty beds, room by room",        href:"/app/oversight#vacancy" },
 };
 
 async function api(path, opts){

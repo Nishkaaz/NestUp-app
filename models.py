@@ -188,6 +188,35 @@ class EscalationLog(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
 
 
+# ================= PHASE 7: ADMIN OVERSIGHT =================
+# Rooms with capacity — the vacancy overview derives bed slots (A/B/C…) from
+# capacity vs current occupants until Phase 6A-pre introduces a real beds table.
+
+class Room(Base):
+    __tablename__ = "rooms"
+    id = Column(Integer, primary_key=True, index=True)
+    property_id = Column(Integer, nullable=False)
+    room_number = Column(String, nullable=False)
+    floor = Column(String, default="1")
+    room_type = Column(String, default="non-AC")  # e.g. "AC 2-sharing", "non-AC"
+    capacity = Column(Integer, nullable=False, default=1)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class FeeRecord(Base):
+    __tablename__ = "fee_records"
+    id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(Integer, nullable=False)
+    property_id = Column(Integer, nullable=False)
+    student_id = Column(Integer, nullable=False)
+    label = Column(String, nullable=False)  # e.g. "Rent - July 2026"
+    amount = Column(Integer, nullable=False)  # in rupees
+    due_date = Column(String, nullable=False)  # ISO date
+    status = Column(String, default="PENDING")  # PENDING | PAID (OVERDUE is derived: PENDING past due_date)
+    paid_date = Column(String, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
 # ================= PHASE 3: UNIFIED LOGIN =================
 
 class AppUser(Base):

@@ -180,6 +180,73 @@ MULTI-TENANT REQUIREMENT (this is a paid add-on per customer): the AI check is e
 - [ ] Per-org toggle works: org A (flag ON) gets AI checks, org B (flag OFF) uploads photos with zero AI calls
 - [ ] With no API key configured, everything still works, just without AI checks
 
+### Phase 6A-pre — Room & Bed Inventory (admin CRUD; can be built any time after Phase 7)
+Admin gets full control of org structure. Buildings / Students / Technicians / Wardens CRUD already exist from the original build, and Staff CRUD from Phase 4 — VERIFY those work, do not rebuild them. Build only what's missing:
+- **Rooms CRUD**: inside each building, admin adds/edits rooms — room number, floor, type (sharing: 1/2/3/4-sharing, AC / non-AC), capacity. List rooms per building; a room can be deleted only if it has no occupants.
+- **Beds**: each room gets labeled beds (A/B/C…) auto-created from capacity, each with status AVAILABLE / OCCUPIED / BLOCKED. Occupied beds link to the student occupying them.
+- **People CRUD gap-fill**: any of students / staff (with duties) / technicians / wardens that can't yet be added from the Admin UI gets an add/edit/deactivate form, with username + temporary PIN auto-generated and shown once with a copy button (admin shares it with the person via WhatsApp).
+- The Phase 7 Vacancy Overview must switch to this real bed data once it exists.
+**Acceptance checks:**
+- [ ] Admin creates a building → adds 3 rooms with different types → beds appear automatically
+- [ ] Assigning a student to a bed updates vacancy counts immediately
+- [ ] Every person type can be added from the UI with generated credentials
+- [ ] Occupied room cannot be deleted
+
+### Phase 6A — Allotment, Online Admission Form & Documents
+**Business context (do not automate this): property showing and price negotiation happen OFFLINE between intern/owner/student. The system enters only AFTER the room and price are finalized. There is NO self-serve bed browsing or booking by students.**
+
+- **Bed inventory**: rooms have beds (count + labels A/B/C), each with type (AC/non-AC, sharing). Admin CRUD. Color-coded bed matrix in Admin portal. Status lifecycle: AVAILABLE → RESERVED → BOOKED → OCCUPIED → CLEANING → AVAILABLE, plus BLOCKED.
+- **Allotment (admin/intern creates it)**: pick building → room → bed, enter the NEGOTIATED total price for THIS specific student (price is per-student, never assumed per bed type), set installment split + due dates, student name + phone → bed becomes RESERVED. Interns may get a limited role that can create allotments but nothing else.
+- **Online admission form (student completes it)**: student logs in (credentials from allotment) → fills the admission form ONCE. FORM FIELDS WILL BE PROVIDED BY THE USER FROM A REAL SAMPLE FORM — use exactly those fields. The form displays the allotment summary (building, room no., bed no., negotiated price, installments) pre-filled and read-only. Student submits → admin reviews → APPROVE (bed = BOOKED, student record created in existing Students table, full login activated) or SEND BACK with a correction note.
+- **Documents module**: student uploads documents by category (ID proof, passport photo, college ID/bonafide, guardian ID — categories configurable per org). Upload from gallery OR camera (documents are legitimate scans; the camera-only rule applies ONLY to proof-of-work task photos, NOT here). STRICT visibility scoping: a document is visible only to (a) the student who uploaded it and (b) admin/management of THAT student's org — never other students, never other orgs. Admin can mark each document verified / rejected with a note.
+- **Cancellation**: admin can cancel an allotment/booking → bed returns to AVAILABLE, fee record voided, audit log entry.
+**Acceptance checks:**
+- [ ] Admin creates allotment with custom negotiated price → bed shows RESERVED on the matrix
+- [ ] Student completes form → admin approves → bed = BOOKED and student appears in existing Students tab with form data, no re-entry
+- [ ] Form shows building/room/bed/price pre-filled and read-only
+- [ ] Double-allotment of the same bed refused server-side
+- [ ] Documents: student B cannot see student A's documents; admin of org A cannot see org B's documents
+- [ ] Send-back for correction works and student can resubmit
+
+### Phase 6B — Fees & Receipts
+- **Fee record**: auto-created from the approved allotment (negotiated total, installment split, due dates). Admin can edit before first payment.
+- **Student "My Fees"**: total / paid / REMAINING amounts always visible; per-installment status; next-due countdown.
+- **TWO payment options per installment**:
+  1. **Pay in Office** — student pays cash/UPI physically; admin/management marks the installment received (amount, date, received-by). 
+  2. **Pay Online** — student uploads payment screenshot + UTR/transaction ID via the app; admin verifies one-tap (payment gateway auto-confirm is a LATER per-org add-on, NOT this phase).
+- **Receipts module**: EVERY payment — office-recorded OR online — instantly generates a numbered PDF receipt (per-org receipt number sequence, org name, student name, building/room/bed, amount, payment mode, date, received-by). Student sees and downloads only their own receipts; admin sees all receipts of their org, searchable/printable. This replaces the physical receipt book.
+- **Admin fees dashboard**: per building — collected / pending / overdue totals, defaulters list, queue of online payment proofs to verify, record-office-payment action.
+- **Overdue handling**: reminder before due date → overdue → management notified → still unpaid → admin notified (same ladder pattern as tasks).
+- **Check-in**: on move-in, admin/warden taps check-in → bed = OCCUPIED → student's attendance/complaint modules activate.
+**Acceptance checks:**
+- [ ] Office (cash) payment recorded by admin generates a proper numbered PDF receipt instantly
+- [ ] Online payment: screenshot + UTR → verify → balance updates and receipt generates
+- [ ] Paid/remaining amounts are always correct across My Fees, admin dashboard, and receipts
+- [ ] Bed matrix shows paid/remaining context per booked bed (admin can see "Bed B-204-A — booked, ₹X paid, ₹Y remaining")
+- [ ] Overdue installment escalates management → admin per config
+- [ ] Receipt numbers are sequential per org with no gaps/duplicates
+
+### Phase 7 — Admin Oversight Views
+The admin is not a resident — the admin home must NOT show personal tiles (My Complaints, My Attendance, Ticket Inbox, Today's Work). Replace the admin home with an OVERSIGHT dashboard: Attendance Overview, Maintenance Overview, Fees Overview, Housekeeping Overview, Vacancy Overview (+ keep existing admin management tabs: users, buildings, staff, templates, escalation settings).
+
+Each overview page = a filterable table with TWO dropdowns at top, always used together (filters compose):
+1. **Building filter**: "All Buildings" + every building of the org, loaded dynamically from the DB (never hardcoded).
+2. **Status filter**, per module:
+   - Attendance: All / Present / Absent / Late comers — for a selected date (default today). Rows: student, room, status, time.
+   - Maintenance: All / Pending / Accepted / In Progress / Resolved / Rejected / Escalated. Rows: ticket, room, category, technician, age.
+   - Fees: All / Paid / Pending / Overdue. Rows: student, building, room/bed, amount, due date.
+   - Housekeeping: All / Done / Pending / Overdue / Can't Do — today's task instances. Rows: staff, task, building, status, photo link.
+
+**Vacancy Overview**: per building — total beds, occupied, empty — with drill-down to exactly WHICH room and bed is empty. If true bed-level data doesn't exist yet (comes in Phase 6A), build it from rooms + capacity vs current occupants, structured so 6A's bed inventory upgrades it cleanly.
+
+Technical rules: server-side filtering (don't load everything and filter in the browser); all other roles' home screens stay untouched.
+**Acceptance checks:**
+- [ ] Admin home shows oversight tiles only — zero "My X" personal tiles
+- [ ] Each overview filters by building AND status together, correctly
+- [ ] Building dropdown is dynamic — adding a building in Admin makes it appear with no code change
+- [ ] Vacancy view's empty-bed counts match actual occupancy in hostel.db
+- [ ] Student/staff/warden/management home screens unchanged
+
 ---
 
 ## 10. Working Agreement

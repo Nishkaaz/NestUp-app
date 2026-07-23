@@ -72,8 +72,10 @@
   .bed{ min-width:110px; padding:9px 12px; border-radius:10px; border:1.5px solid var(--line); font-size:12.5px; }
   .bed-avail{ border-color:var(--green); background:var(--green-dim); }
   .bed-occ{ border-color:var(--line); background:var(--surface-2); color:var(--text-dim); }
+  .bed-blocked{ border-color:var(--amber); background:var(--amber-dim); color:var(--amber); }
   .bed b{ display:block; font-size:13px; margin-bottom:2px; }
   .bed-avail b{ color:var(--green); }
+  .bed-blocked b{ color:var(--amber); }
 </style>
 </head>
 <body>
@@ -258,8 +260,8 @@ async function loadVacancy(){
           <div class="room-block">
             <div class="room-title">Room ${rm.room} <span>floor ${rm.floor} · ${rm.room_type} · ${rm.occupied}/${rm.capacity} occupied</span></div>
             <div class="beds">${rm.beds.map(bd=>`
-              <div class="bed ${bd.status === "AVAILABLE" ? "bed-avail" : "bed-occ"}">
-                <b>Bed ${bd.bed}</b>${bd.status === "AVAILABLE" ? "Empty" : bd.occupant}
+              <div class="bed ${bd.status === "AVAILABLE" ? "bed-avail" : bd.status === "BLOCKED" ? "bed-blocked" : "bed-occ"}">
+                <b>Bed ${bd.bed}</b>${bd.status === "AVAILABLE" ? "Empty" : bd.status === "BLOCKED" ? "Blocked" : bd.occupant}
               </div>`).join("")}</div>
           </div>`).join("") : `<div class="empty">No rooms recorded for this building yet.</div>`}
       </div>

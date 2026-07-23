@@ -8,7 +8,7 @@ from database import engine, SessionLocal
 from models import (Base, Ticket, Technician, Notification, Student, AttendanceRecord,
                     Organization, Property, Warden, Staff, TaskTemplate, TaskInstance,
                     TaskSubitem, TaskPhoto, StaffAttendance, BuildingSettings, EscalationLog,
-                    AppUser, AuthSession, Room, FeeRecord)
+                    AppUser, AuthSession, Room, Bed, FeeRecord)
 from llm_extractor import extract_complaint_details, analyze_feedback
 from notifications import send_notification
 from datetime import datetime, date, timedelta
@@ -29,6 +29,65 @@ def ensure_column(table: str, column: str, ddl: str):
             conn.commit()
 
 ensure_column("task_photos", "flag", "flag VARCHAR DEFAULT 'ok'")
+ensure_column("students", "active", "active VARCHAR DEFAULT 'active'")
+ensure_column("technicians", "active", "active VARCHAR DEFAULT 'active'")
+ensure_column("wardens", "active", "active VARCHAR DEFAULT 'active'")
+
+
+def backfill_beds(db):
+    """Idempotent: every room has `capacity` beds (A/B/C…), occupants linked.
+
+    Safe to call repeatedly — only creates missing beds and assigns occupants
+    who are not already linked to a bed.
+    """
+    for room in db.query(Room).all():
+        beds = db.query(Bed).filter(Bed.room_id == room.id).all()
+        existing_labels = {b.label for b in beds}
+        for i in range(room.capacity):
+            label = chr(ord("A") + i)
+            if label not in existing_labels:
+                bed = Bed(room_id=room.id, label=label, status="AVAILABLE")
+                db.add(bed)
+                beds.append(bed)
+        db.flush()
+        occupants = db.query(Student).filter(
+            Student.property_id == room.property_id,
+            Student.room_number == room.room_number
+        ).order_by(Student.id).all()
+        for student in occupants:
+            already = db.query(Bed).filter(Bed.student_id == student.id).first()
+            if already:
+                continue
+            free = next((b for b in sorted(beds, key=lambda b: b.label)
+                         if b.status == "AVAILABLE" and not b.student_id), None)
+            if free:
+                free.status = "OCCUPIED"
+                free.student_id = student.id
+    db.commit()
+
+
+def assign_student_bed(student, db):
+    """If the student's room_number matches a Room in their property and the
+    student has no bed yet, assign the first AVAILABLE bed. Skips gracefully."""
+    if db.query(Bed).filter(Bed.student_id == student.id).first():
+        return
+    room = db.query(Room).filter(
+        Room.property_id == student.property_id,
+        Room.room_number == student.room_number
+    ).first()
+    if not room:
+        return
+    bed = db.query(Bed).filter(
+        Bed.room_id == room.id, Bed.status == "AVAILABLE", Bed.student_id.is_(None)
+    ).order_by(Bed.label).first()
+    if bed:
+        bed.status = "OCCUPIED"
+        bed.student_id = student.id
+        db.commit()
+
+
+with SessionLocal() as _db:
+    backfill_beds(_db)
 
 UPLOAD_DIR = os.path.join("uploads", "task_photos")
 os.makedirs(UPLOAD_DIR, exist_ok=True)
@@ -98,6 +157,43 @@ class RollCallInput(BaseModel):
 
 class LateArrivalUpdate(BaseModel):
     arrival_time: str
+
+class RoomCreate(BaseModel):
+    property_id: int
+    room_number: str
+    floor: str = "1"
+    room_type: str = "non-AC"
+    capacity: int
+
+class RoomUpdate(BaseModel):
+    room_number: str | None = None
+    floor: str | None = None
+    room_type: str | None = None
+    capacity: int | None = None
+
+class BedStatusUpdate(BaseModel):
+    status: str
+
+class BedAssign(BaseModel):
+    student_id: int
+
+class StudentUpdate(BaseModel):
+    name: str | None = None
+    room_number: str | None = None
+    property_id: int | None = None
+    active: str | None = None
+
+class TechnicianUpdate(BaseModel):
+    name: str | None = None
+    expertise: str | None = None
+    phone: str | None = None
+    active: str | None = None
+
+class WardenUpdate(BaseModel):
+    name: str | None = None
+    phone: str | None = None
+    property_id: int | None = None
+    active: str | None = None
 
 
 # ================= HELPERS =================
@@ -382,11 +478,28 @@ def create_technician(tech: TechnicianCreate, db: Session = Depends(get_db)):
     db.add(db_tech)
     db.commit()
     db.refresh(db_tech)
-    return db_tech
+    credentials = create_login(db, name=db_tech.name, role="technician",
+                               link_field="technician_id", link_id=db_tech.id,
+                               organization_id=db_tech.organization_id)
+    return {**person_payload(db_tech, "technician_id", db), "credentials": credentials}
 
 @app.get("/technicians")
 def list_technicians(organization_id: int, db: Session = Depends(get_db)):
-    return db.query(Technician).filter(Technician.organization_id == organization_id).all()
+    techs = db.query(Technician).filter(Technician.organization_id == organization_id).all()
+    return [person_payload(t, "technician_id", db) for t in techs]
+
+@app.patch("/technicians/{tech_id}")
+def update_technician(tech_id: int, update: TechnicianUpdate, db: Session = Depends(get_db)):
+    tech = db.query(Technician).filter(Technician.id == tech_id).first()
+    if not tech:
+        return {"message": "Technician not found"}
+    for key, value in {k: v for k, v in update.dict().items() if v is not None}.items():
+        setattr(tech, key, value)
+    db.commit()
+    db.refresh(tech)
+    if update.active is not None:
+        sync_login_active(db, "technician_id", tech.id, update.active)
+    return person_payload(tech, "technician_id", db)
 
 @app.delete("/technicians/{tech_id}")
 def delete_technician(tech_id: int, db: Session = Depends(get_db)):
@@ -405,11 +518,33 @@ def create_student(student: StudentCreate, db: Session = Depends(get_db)):
     db.add(db_student)
     db.commit()
     db.refresh(db_student)
-    return db_student
+    assign_student_bed(db_student, db)
+    prop = db.query(Property).filter(Property.id == db_student.property_id).first()
+    credentials = create_login(db, name=db_student.name, role="student",
+                               link_field="student_id", link_id=db_student.id,
+                               property_id=db_student.property_id,
+                               organization_id=prop.organization_id if prop else None)
+    return {**person_payload(db_student, "student_id", db), "credentials": credentials}
 
 @app.get("/students")
 def list_students(property_id: int, db: Session = Depends(get_db)):
-    return db.query(Student).filter(Student.property_id == property_id).all()
+    students = db.query(Student).filter(Student.property_id == property_id).all()
+    return [person_payload(s, "student_id", db) for s in students]
+
+@app.patch("/students/{student_id}")
+def update_student(student_id: int, update: StudentUpdate, db: Session = Depends(get_db)):
+    student = db.query(Student).filter(Student.id == student_id).first()
+    if not student:
+        return {"message": "Student not found"}
+    for key, value in {k: v for k, v in update.dict().items() if v is not None}.items():
+        setattr(student, key, value)
+    db.commit()
+    db.refresh(student)
+    if update.active is not None:
+        sync_login_active(db, "student_id", student.id, update.active)
+    if update.room_number is not None or update.property_id is not None:
+        assign_student_bed(student, db)
+    return person_payload(student, "student_id", db)
 
 @app.get("/students/{student_id}/tickets")
 def get_student_tickets(student_id: int, db: Session = Depends(get_db)):
@@ -429,11 +564,30 @@ def create_warden(warden: WardenCreate, db: Session = Depends(get_db)):
     db.add(db_warden)
     db.commit()
     db.refresh(db_warden)
-    return db_warden
+    prop = db.query(Property).filter(Property.id == db_warden.property_id).first()
+    credentials = create_login(db, name=db_warden.name, role="warden",
+                               link_field="warden_id", link_id=db_warden.id,
+                               property_id=db_warden.property_id,
+                               organization_id=prop.organization_id if prop else None)
+    return {**person_payload(db_warden, "warden_id", db), "credentials": credentials}
 
 @app.get("/wardens")
 def list_wardens(property_id: int, db: Session = Depends(get_db)):
-    return db.query(Warden).filter(Warden.property_id == property_id).all()
+    wardens = db.query(Warden).filter(Warden.property_id == property_id).all()
+    return [person_payload(w, "warden_id", db) for w in wardens]
+
+@app.patch("/wardens/{warden_id}")
+def update_warden(warden_id: int, update: WardenUpdate, db: Session = Depends(get_db)):
+    warden = db.query(Warden).filter(Warden.id == warden_id).first()
+    if not warden:
+        return {"message": "Warden not found"}
+    for key, value in {k: v for k, v in update.dict().items() if v is not None}.items():
+        setattr(warden, key, value)
+    db.commit()
+    db.refresh(warden)
+    if update.active is not None:
+        sync_login_active(db, "warden_id", warden.id, update.active)
+    return person_payload(warden, "warden_id", db)
 
 @app.delete("/wardens/{warden_id}")
 def delete_warden(warden_id: int, db: Session = Depends(get_db)):
@@ -712,6 +866,50 @@ def hash_pin(pin: str) -> str:
     return hashlib.sha256(pin.encode()).hexdigest()
 
 
+def generate_username(db, name: str) -> str:
+    """lowercase first token of the name; append a number if taken (rekha, rekha2…)."""
+    base = "".join(ch for ch in (name.strip().split() or ["user"])[0].lower() if ch.isalnum()) or "user"
+    username = base
+    n = 2
+    while db.query(AppUser).filter(AppUser.username == username).first():
+        username = f"{base}{n}"
+        n += 1
+    return username
+
+
+def generate_pin() -> str:
+    return str(secrets.randbelow(9000) + 1000)
+
+
+def create_login(db, *, name: str, role: str, link_field: str, link_id: int,
+                 property_id: int | None = None, organization_id: int | None = None) -> dict:
+    """Create an AppUser login for a person; returns the one-time plaintext credentials."""
+    username = generate_username(db, name)
+    pin = generate_pin()
+    user = AppUser(username=username, pin_hash=hash_pin(pin), name=name, roles=role,
+                   property_id=property_id, organization_id=organization_id,
+                   **{link_field: link_id})
+    db.add(user)
+    db.commit()
+    return {"username": username, "pin": pin}
+
+
+def person_payload(person, link_field: str, db) -> dict:
+    """Person row as a dict + active + username from the linked AppUser (null if none)."""
+    data = {c.name: getattr(person, c.name) for c in person.__table__.columns}
+    user = db.query(AppUser).filter(getattr(AppUser, link_field) == person.id).first()
+    data["username"] = user.username if user else None
+    return data
+
+
+def sync_login_active(db, link_field: str, person_id: int, active: str):
+    """Mirror a person's active flag onto their linked AppUser."""
+    user = db.query(AppUser).filter(getattr(AppUser, link_field) == person_id).first()
+    if user:
+        user.active = active
+        db.commit()
+
+
 def get_session_user(request: Request, db: Session) -> AppUser | None:
     token = request.cookies.get(SESSION_COOKIE)
     if not token:
@@ -781,6 +979,156 @@ def can_act_for_staff(user: AppUser, staff_id: int, db: Session) -> bool:
     return user.staff_id == staff_id or "management" in roles or "admin" in roles
 
 
+# ================= ROOMS & BEDS (PHASE 6A-pre) =================
+def room_payload(room: Room, db: Session) -> dict:
+    beds = db.query(Bed).filter(Bed.room_id == room.id).order_by(Bed.label).all()
+    names = {s.id: s.name for s in db.query(Student).filter(
+        Student.id.in_([b.student_id for b in beds if b.student_id])).all()} if any(b.student_id for b in beds) else {}
+    return {
+        "id": room.id, "property_id": room.property_id, "room_number": room.room_number,
+        "floor": room.floor, "room_type": room.room_type, "capacity": room.capacity,
+        "occupied": sum(1 for b in beds if b.status == "OCCUPIED"),
+        "beds": [{"id": b.id, "label": b.label, "status": b.status,
+                  "student_id": b.student_id, "occupant": names.get(b.student_id)} for b in beds],
+    }
+
+
+@app.get("/rooms")
+def list_rooms(property_id: int, db: Session = Depends(get_db),
+               user: AppUser = Depends(require_modules("admin"))):
+    rooms = db.query(Room).filter(Room.property_id == property_id).order_by(Room.room_number).all()
+    return [room_payload(r, db) for r in rooms]
+
+
+@app.post("/rooms")
+def create_room(room: RoomCreate, db: Session = Depends(get_db),
+                user: AppUser = Depends(require_modules("admin"))):
+    dup = db.query(Room).filter(Room.property_id == room.property_id,
+                                Room.room_number == room.room_number).first()
+    if dup:
+        raise HTTPException(status_code=400, detail=f"Room {room.room_number} already exists in this building")
+    db_room = Room(**room.dict())
+    db.add(db_room)
+    db.commit()
+    db.refresh(db_room)
+    for i in range(db_room.capacity):
+        db.add(Bed(room_id=db_room.id, label=chr(ord("A") + i), status="AVAILABLE"))
+    db.commit()
+    backfill_beds(db)  # auto-assign any existing students matching this room
+    return room_payload(db_room, db)
+
+
+@app.patch("/rooms/{room_id}")
+def update_room(room_id: int, update: RoomUpdate, db: Session = Depends(get_db),
+                user: AppUser = Depends(require_modules("admin"))):
+    room = db.query(Room).filter(Room.id == room_id).first()
+    if not room:
+        raise HTTPException(status_code=404, detail="Room not found")
+    renamed = update.room_number is not None and update.room_number != room.room_number
+    if renamed:
+        dup = db.query(Room).filter(Room.property_id == room.property_id,
+                                    Room.room_number == update.room_number).first()
+        if dup:
+            raise HTTPException(status_code=400, detail=f"Room {update.room_number} already exists in this building")
+    for key in ("room_number", "floor", "room_type"):
+        value = getattr(update, key)
+        if value is not None:
+            setattr(room, key, value)
+    if update.capacity is not None and update.capacity != room.capacity:
+        beds = db.query(Bed).filter(Bed.room_id == room.id).order_by(Bed.label).all()
+        occupied = sum(1 for b in beds if b.status == "OCCUPIED")
+        if update.capacity > len(beds):
+            # append beds with the next letters after the highest existing label
+            next_ord = max((ord(b.label) for b in beds), default=ord("A") - 1) + 1
+            for i in range(update.capacity - len(beds)):
+                db.add(Bed(room_id=room.id, label=chr(next_ord + i), status="AVAILABLE"))
+        elif update.capacity < len(beds):
+            if update.capacity < occupied:
+                raise HTTPException(status_code=400, detail="New capacity is below the occupied bed count")
+            removable = [b for b in sorted(beds, key=lambda b: b.label, reverse=True)
+                         if b.status != "OCCUPIED"]
+            to_remove = len(beds) - update.capacity
+            if len(removable) < to_remove:
+                raise HTTPException(status_code=400, detail="Not enough removable (non-occupied) beds")
+            for b in removable[:to_remove]:
+                db.delete(b)
+        room.capacity = update.capacity
+    db.commit()
+    db.refresh(room)
+    if renamed:
+        backfill_beds(db)  # pick up students matching the new room_number
+    return room_payload(room, db)
+
+
+@app.delete("/rooms/{room_id}")
+def delete_room(room_id: int, db: Session = Depends(get_db),
+                user: AppUser = Depends(require_modules("admin"))):
+    room = db.query(Room).filter(Room.id == room_id).first()
+    if not room:
+        raise HTTPException(status_code=404, detail="Room not found")
+    beds = db.query(Bed).filter(Bed.room_id == room.id).all()
+    if any(b.status == "OCCUPIED" for b in beds):
+        raise HTTPException(status_code=400, detail="Room has occupants — vacate all beds first")
+    for b in beds:
+        db.delete(b)
+    db.delete(room)
+    db.commit()
+    return {"message": f"Room {room_id} deleted"}
+
+
+@app.patch("/beds/{bed_id}")
+def update_bed_status(bed_id: int, update: BedStatusUpdate, db: Session = Depends(get_db),
+                      user: AppUser = Depends(require_modules("admin"))):
+    bed = db.query(Bed).filter(Bed.id == bed_id).first()
+    if not bed:
+        raise HTTPException(status_code=404, detail="Bed not found")
+    status = update.status.upper()
+    if status == "OCCUPIED":
+        raise HTTPException(status_code=400, detail="Assign a student to occupy a bed")
+    if status not in ("AVAILABLE", "BLOCKED"):
+        raise HTTPException(status_code=400, detail="Status must be AVAILABLE or BLOCKED")
+    if bed.status == "OCCUPIED":
+        raise HTTPException(status_code=400, detail="Bed is occupied — vacate it first")
+    bed.status = status
+    db.commit()
+    return {"id": bed.id, "label": bed.label, "status": bed.status, "student_id": bed.student_id}
+
+
+@app.post("/beds/{bed_id}/assign")
+def assign_bed(bed_id: int, data: BedAssign, db: Session = Depends(get_db),
+               user: AppUser = Depends(require_modules("admin"))):
+    bed = db.query(Bed).filter(Bed.id == bed_id).first()
+    if not bed:
+        raise HTTPException(status_code=404, detail="Bed not found")
+    if bed.status != "AVAILABLE":
+        raise HTTPException(status_code=400, detail="Bed is not available")
+    student = db.query(Student).filter(Student.id == data.student_id).first()
+    if not student:
+        raise HTTPException(status_code=400, detail="Student not found")
+    if db.query(Bed).filter(Bed.student_id == student.id).first():
+        raise HTTPException(status_code=400, detail="Student already occupies another bed")
+    room = db.query(Room).filter(Room.id == bed.room_id).first()
+    bed.status = "OCCUPIED"
+    bed.student_id = student.id
+    if room:
+        student.room_number = room.room_number
+        student.property_id = room.property_id
+    db.commit()
+    return room_payload(room, db) if room else {"message": "Assigned"}
+
+
+@app.post("/beds/{bed_id}/vacate")
+def vacate_bed(bed_id: int, db: Session = Depends(get_db),
+               user: AppUser = Depends(require_modules("admin"))):
+    bed = db.query(Bed).filter(Bed.id == bed_id).first()
+    if not bed:
+        raise HTTPException(status_code=404, detail="Bed not found")
+    bed.status = "AVAILABLE"
+    bed.student_id = None
+    db.commit()
+    return {"message": f"Bed {bed.label} vacated"}
+
+
 # ---- Staff ----
 @app.post("/staff")
 def create_staff(staff: StaffCreate, db: Session = Depends(get_db), user: AppUser = Depends(require_modules("admin"))):
@@ -788,7 +1136,11 @@ def create_staff(staff: StaffCreate, db: Session = Depends(get_db), user: AppUse
     db.add(db_staff)
     db.commit()
     db.refresh(db_staff)
-    return db_staff
+    credentials = create_login(db, name=db_staff.name, role="staff",
+                               link_field="staff_id", link_id=db_staff.id,
+                               property_id=db_staff.property_id,
+                               organization_id=db_staff.organization_id)
+    return {**person_payload(db_staff, "staff_id", db), "credentials": credentials}
 
 @app.get("/staff")
 def list_staff(property_id: int | None = None, organization_id: int | None = None, db: Session = Depends(get_db), user: AppUser = Depends(require_modules("exceptions", "admin"))):
@@ -1287,6 +1639,8 @@ def update_staff(staff_id: int, update: StaffUpdate, db: Session = Depends(get_d
         setattr(staff, key, value)
     db.commit()
     db.refresh(staff)
+    if update.active is not None:
+        sync_login_active(db, "staff_id", staff.id, update.active)
     return staff
 
 
@@ -1566,28 +1920,6 @@ def overview_housekeeping(date: str | None = None, property_id: int | None = Non
     return rows
 
 
-def synthesize_beds(room: Room, occupants: list) -> list:
-    """Bed slots (A/B/C…) derived from capacity vs current occupants.
-
-    Placeholder for Phase 6A-pre: once a real beds table exists, only this
-    function (and its caller) switches to reading bed rows — the vacancy
-    response shape stays the same.
-    """
-    beds = []
-    for i in range(room.capacity):
-        label = chr(ord("A") + i)
-        occupant = occupants[i] if i < len(occupants) else None
-        beds.append({
-            "bed": label,
-            "status": "OCCUPIED" if occupant else "AVAILABLE",
-            "occupant": occupant.name if occupant else None,
-        })
-    # more occupants than capacity: surface them instead of dropping them
-    for extra in occupants[room.capacity:]:
-        beds.append({"bed": "?", "status": "OCCUPIED", "occupant": extra.name})
-    return beds
-
-
 @app.get("/admin/overview/vacancy")
 def overview_vacancy(property_id: int | None = None, db: Session = Depends(get_db),
                      user: AppUser = Depends(require_modules("ov-vacancy"))):
@@ -1598,26 +1930,30 @@ def overview_vacancy(property_id: int | None = None, db: Session = Depends(get_d
     result = []
     for p in props:
         rooms = db.query(Room).filter(Room.property_id == p.id).order_by(Room.room_number).all()
-        students = db.query(Student).filter(Student.property_id == p.id).all()
-        by_room = {}
-        for s in students:
-            by_room.setdefault(s.room_number, []).append(s)
-        total = occupied = 0
+        total = occupied = empty = 0
         room_rows = []
         for room in rooms:
-            occupants = sorted(by_room.get(room.room_number, []), key=lambda s: s.id)
-            beds = synthesize_beds(room, occupants)
-            occ = sum(1 for b in beds if b["status"] == "OCCUPIED")
+            beds = db.query(Bed).filter(Bed.room_id == room.id).order_by(Bed.label).all()
+            bed_rows = []
+            for b in beds:
+                occupant = db.query(Student).filter(Student.id == b.student_id).first() if b.student_id else None
+                bed_rows.append({
+                    "bed": b.label, "status": b.status,
+                    "occupant": occupant.name if occupant else None,
+                })
+            occ = sum(1 for b in bed_rows if b["status"] == "OCCUPIED")
+            avail = sum(1 for b in bed_rows if b["status"] == "AVAILABLE")
             total += room.capacity
             occupied += occ
+            empty += avail
             room_rows.append({
                 "room_id": room.id, "room": room.room_number, "floor": room.floor,
                 "room_type": room.room_type, "capacity": room.capacity,
-                "occupied": occ, "empty": max(room.capacity - occ, 0), "beds": beds,
+                "occupied": occ, "empty": avail, "beds": bed_rows,
             })
         result.append({
             "property_id": p.id, "building": p.name,
-            "total_beds": total, "occupied": occupied, "empty": max(total - occupied, 0),
+            "total_beds": total, "occupied": occupied, "empty": empty,
             "rooms": room_rows,
         })
     return result

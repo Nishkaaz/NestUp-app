@@ -167,6 +167,21 @@
   .duty-picks .pick{ border:1.5px solid var(--line); background:var(--surface-2); color:var(--text-dim); border-radius:8px; padding:6px 12px; cursor:pointer; font-size:12px; font-weight:600; }
   .duty-picks .pick.on{ border-color:var(--accent); color:var(--accent); }
   .att-thumb{ width:44px; height:44px; object-fit:cover; border-radius:8px; border:1px solid var(--line); }
+
+  /* ---- Phase 6A-pre: rooms & beds ---- */
+  .room-card{ background:var(--surface); border:1px solid var(--line); border-radius:12px; padding:16px 18px; margin-bottom:12px; }
+  .room-head{ display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:12px; }
+  .room-head b{ font-size:14.5px; }
+  .room-head .room-meta{ font-size:12px; color:var(--text-dim); margin-right:auto; }
+  .beds{ display:flex; gap:8px; flex-wrap:wrap; }
+  .bed-chip{ min-width:118px; padding:8px 10px; border-radius:10px; border:1.5px solid var(--line); font-size:12px; }
+  .bed-chip.avail{ border-color:var(--green); background:var(--green-dim); }
+  .bed-chip.occ{ background:var(--surface-2); color:var(--text-dim); }
+  .bed-chip.blocked{ border-color:var(--amber); background:var(--amber-dim); color:var(--amber); }
+  .bed-chip .bed-label{ font-weight:700; display:block; margin-bottom:2px; }
+  .bed-chip.avail .bed-label{ color:var(--green); }
+  .bed-chip .bed-actions{ display:flex; gap:5px; margin-top:7px; }
+  .cred-box{ background:var(--surface-2); border:1px dashed var(--line); border-radius:10px; padding:14px; text-align:center; font-family:'IBM Plex Mono'; font-size:17px; line-height:1.9; margin:12px 0; }
 </style>
 </head>
 <body>
@@ -285,6 +300,18 @@
         </div>
       </div>
       <div class="card" style="padding:0;" id="buildingsList"></div>
+    </section>
+
+    <section class="view" id="view-admin-rooms">
+      <div class="toolbar">
+        <h2>Rooms &amp; Beds</h2>
+        <div class="toolbar-actions">
+          <select id="roomBuildingPicker"></select>
+          <button class="btn" id="btnNewRoom">+ Add room</button>
+          <button class="btn ghost small" id="btnRefreshRooms">&#8635; Refresh</button>
+        </div>
+      </div>
+      <div id="roomsList"></div>
     </section>
 
     <section class="view" id="view-admin-technicians">
@@ -431,12 +458,41 @@ function toast(msg, isErr=false){
 async function api(path, opts={}){
   try{
     const res = await fetch(API + path, { headers:{'Content-Type':'application/json'}, ...opts });
-    if(!res.ok){ throw new Error(await res.text() || res.statusText); }
+    if(!res.ok){
+      const text = await res.text();
+      let msg = text || res.statusText;
+      try{ msg = JSON.parse(text).detail || msg; }catch(e){}
+      throw new Error(msg);
+    }
     return await res.json();
   }catch(e){
     toast('Request failed: ' + e.message, true);
     throw e;
   }
+}
+
+/* one-time login credentials shown after creating a person */
+function showCredentialsModal(username, pin){
+  openModal(`
+    <h3>Login created</h3>
+    <p style="font-size:12.5px;color:var(--text-dim);margin:0">Share this with the person (e.g. WhatsApp). The PIN is shown only once.</p>
+    <div class="cred-box">username: <b>${esc(username)}</b><br>PIN: <b>${esc(pin)}</b></div>
+    <div class="modal-actions">
+      <button class="btn ghost" onclick="closeModal()">Close</button>
+      <button class="btn" onclick="copyCredentials('${esc(username)}','${esc(pin)}')">Copy</button>
+    </div>
+  `);
+}
+async function copyCredentials(username, pin){
+  const text = `Hostel login — username: ${username}, PIN: ${pin}`;
+  try{
+    await navigator.clipboard.writeText(text);
+  }catch(e){
+    const ta = document.createElement('textarea');
+    ta.value = text; document.body.appendChild(ta); ta.select();
+    document.execCommand('copy'); ta.remove();
+  }
+  toast('Credentials copied');
 }
 
 function statusLabel(s){ return (s||'').replaceAll('_',' '); }
@@ -526,6 +582,7 @@ const TAB_CONFIG = {
   admin: [
     { key:'admin-tickets', label:'Tickets' },
     { key:'admin-buildings', label:'Buildings' },
+    { key:'admin-rooms', label:'Rooms' },
     { key:'admin-technicians', label:'Technicians' },
     { key:'admin-wardens', label:'Wardens' },
     { key:'admin-students', label:'Students' },
@@ -590,6 +647,7 @@ async function routeLoad(viewKey){
   if(viewKey === 'warden-records') return loadRecords();
   if(viewKey === 'admin-tickets') return loadAdminTickets();
   if(viewKey === 'admin-buildings') return loadBuildings();
+  if(viewKey === 'admin-rooms') return loadRoomsTab();
   if(viewKey === 'admin-technicians') return loadTechniciansData().then(renderTechGrid);
   if(viewKey === 'admin-wardens') return loadWardensTab();
   if(viewKey === 'admin-students') return loadStudentsTab();
@@ -1086,6 +1144,137 @@ async function submitNewBuilding(){
   loadBuildings();
 }
 
+/* ---- Rooms & beds ---- */
+
+let ROOMS = [];
+
+async function loadRoomsTab(){
+  await loadOrgProperties();
+  fillBuildingPicker('#roomBuildingPicker');
+  renderRoomList();
+}
+async function renderRoomList(){
+  const propId = el('#roomBuildingPicker').value;
+  const wrap = el('#roomsList');
+  if(!propId){
+    wrap.innerHTML = `<div class="empty"><div class="glyph">&#9671;</div><b>No building selected</b>Add a building first.</div>`;
+    return;
+  }
+  ROOMS = await api('/rooms?property_id=' + propId);
+  if(ROOMS.length === 0){
+    wrap.innerHTML = `<div class="empty"><div class="glyph">&#9671;</div><b>No rooms in this building</b>Add one with the button above.</div>`;
+    return;
+  }
+  wrap.innerHTML = ROOMS.map(r=>`
+    <div class="room-card">
+      <div class="room-head">
+        <b>Room ${esc(r.room_number)}</b>
+        <span class="room-meta">floor ${esc(r.floor)} · ${esc(r.room_type)} · ${r.occupied}/${r.capacity} occupied</span>
+        <button class="btn small ghost" onclick="openRoomForm(${r.id})">Edit</button>
+        <button class="btn small danger" onclick="deleteRoom(${r.id})">Delete</button>
+      </div>
+      <div class="beds">${r.beds.map(b=>`
+        <div class="bed-chip ${b.status==='AVAILABLE'?'avail':b.status==='BLOCKED'?'blocked':'occ'}">
+          <span class="bed-label">Bed ${esc(b.label)}</span>
+          ${b.status==='OCCUPIED' ? esc(b.occupant || 'occupied') : b.status}
+          <div class="bed-actions">
+            ${b.status==='AVAILABLE' ? `
+              <button class="btn small ghost" onclick="openAssignModal(${b.id})">Assign</button>
+              <button class="btn small warn" onclick="setBedStatus(${b.id},'BLOCKED')">Block</button>` : ''}
+            ${b.status==='OCCUPIED' ? `<button class="btn small ghost" onclick="vacateBed(${b.id})">Vacate</button>` : ''}
+            ${b.status==='BLOCKED' ? `<button class="btn small ghost" onclick="setBedStatus(${b.id},'AVAILABLE')">Unblock</button>` : ''}
+          </div>
+        </div>`).join('')}</div>
+    </div>`).join('');
+}
+function parseRoomType(rt){
+  const m = /^(AC|non-AC)\s+(\d+)-sharing/.exec(rt || '');
+  return m ? { ac: m[1], sharing: m[2] } : { ac:'non-AC', sharing:'2' };
+}
+function openRoomForm(roomId){
+  const propId = el('#roomBuildingPicker').value;
+  if(!propId){ toast('Add a building first', true); return; }
+  const r = roomId ? ROOMS.find(x=>x.id===roomId) : null;
+  const t = r ? parseRoomType(r.room_type) : { ac:'non-AC', sharing:'2' };
+  openModal(`
+    <h3>${r ? 'Edit room' : 'Add room'}</h3>
+    <div class="field"><label>Room number</label><input type="text" id="roomNumber" value="${r ? esc(r.room_number) : ''}" placeholder="e.g. 15"></div>
+    <div class="field"><label>Floor</label><input type="text" id="roomFloor" value="${r ? esc(r.floor) : '1'}"></div>
+    <div class="field"><label>Sharing</label>
+      <select id="roomSharing">${[1,2,3,4].map(n=>`<option value="${n}" ${String(n)===t.sharing?'selected':''}>${n}-sharing</option>`).join('')}</select>
+    </div>
+    <div class="field"><label>AC</label>
+      <select id="roomAC">
+        <option value="AC" ${t.ac==='AC'?'selected':''}>AC</option>
+        <option value="non-AC" ${t.ac==='non-AC'?'selected':''}>non-AC</option>
+      </select>
+    </div>
+    <div class="modal-actions">
+      <button class="btn ghost" onclick="closeModal()">Cancel</button>
+      <button class="btn" onclick="submitRoomForm(${roomId||'null'}, ${propId})">${r ? 'Save' : 'Add'}</button>
+    </div>
+  `);
+}
+async function submitRoomForm(roomId, propId){
+  const room_number = el('#roomNumber').value.trim();
+  const floor = el('#roomFloor').value.trim() || '1';
+  const sharing = Number(el('#roomSharing').value);
+  const room_type = el('#roomAC').value + ' ' + sharing + '-sharing';
+  if(!room_number){ toast('Room number required', true); return; }
+  if(roomId){
+    await api('/rooms/' + roomId, { method:'PATCH', body: JSON.stringify({ room_number, floor, room_type, capacity: sharing }) });
+    toast('Room updated');
+  } else {
+    await api('/rooms', { method:'POST', body: JSON.stringify({ property_id: Number(propId), room_number, floor, room_type, capacity: sharing }) });
+    toast('Room added');
+  }
+  closeModal();
+  renderRoomList();
+}
+async function deleteRoom(id){
+  if(!confirm('Delete this room and all its beds?')) return;
+  await api('/rooms/' + id, { method:'DELETE' });
+  toast('Room deleted');
+  renderRoomList();
+}
+async function setBedStatus(bedId, status){
+  await api('/beds/' + bedId, { method:'PATCH', body: JSON.stringify({ status }) });
+  renderRoomList();
+}
+async function vacateBed(bedId){
+  if(!confirm('Vacate this bed?')) return;
+  await api('/beds/' + bedId + '/vacate', { method:'POST', body: '{}' });
+  toast('Bed vacated');
+  renderRoomList();
+}
+async function openAssignModal(bedId){
+  const propId = el('#roomBuildingPicker').value;
+  const students = await api('/students?property_id=' + propId);
+  const taken = new Set();
+  ROOMS.forEach(r=>r.beds.forEach(b=>{ if(b.student_id) taken.add(b.student_id); }));
+  const free = students.filter(s=>s.active==='active' && !taken.has(s.id));
+  if(free.length === 0){ toast('No unassigned active students in this building', true); return; }
+  openModal(`
+    <h3>Assign bed</h3>
+    <div class="field"><label>Student</label>
+      <select id="assignStudent">${free.map(s=>`<option value="${s.id}">${esc(s.name)} (room ${esc(s.room_number)})</option>`).join('')}</select>
+    </div>
+    <div class="modal-actions">
+      <button class="btn ghost" onclick="closeModal()">Cancel</button>
+      <button class="btn" onclick="submitAssign(${bedId})">Assign</button>
+    </div>
+  `);
+}
+async function submitAssign(bedId){
+  await api('/beds/' + bedId + '/assign', { method:'POST', body: JSON.stringify({ student_id: Number(el('#assignStudent').value) }) });
+  toast('Bed assigned');
+  closeModal();
+  renderRoomList();
+}
+el('#roomBuildingPicker').addEventListener('change', renderRoomList);
+el('#btnRefreshRooms').addEventListener('click', loadRoomsTab);
+el('#btnNewRoom').addEventListener('click', ()=>openRoomForm(null));
+
 /* ---- Technicians ---- */
 
 function renderTechGrid(){
@@ -1097,11 +1286,45 @@ function renderTechGrid(){
   wrap.innerHTML = TECHNICIANS.map(t=>`
     <div class="tech-card">
       <div class="tech-avatar">${esc((t.name||'?').slice(0,2).toUpperCase())}</div>
-      <div class="tech-name">${esc(t.name)}</div>
+      <div class="tech-name">${esc(t.name)} ${t.active!=='active' ? '<span class="flag-badge">INACTIVE</span>' : ''}</div>
       <div class="tech-exp">${esc(t.expertise)}</div>
-      <div class="tech-phone mono">${esc(t.phone) || '&mdash;'}</div>
-      <div class="actions"><button class="btn small danger" onclick="deleteTech(${t.id})">Delete</button></div>
+      <div class="tech-phone mono">${esc(t.phone) || '&mdash;'}${t.username ? ' · @'+esc(t.username) : ''}</div>
+      <div class="actions">
+        <button class="btn small ghost" onclick="openTechForm(${t.id})">Edit</button>
+        <button class="btn small ${t.active==='active'?'warn':'ghost'}" onclick="toggleTechActive(${t.id},'${t.active}')">${t.active==='active'?'Deactivate':'Reactivate'}</button>
+        <button class="btn small danger" onclick="deleteTech(${t.id})">Delete</button>
+      </div>
     </div>`).join('');
+}
+function openTechForm(techId){
+  const t = TECHNICIANS.find(x=>x.id===techId);
+  if(!t) return;
+  openModal(`
+    <h3>Edit technician</h3>
+    <div class="field"><label>Name</label><input type="text" id="editTechName" value="${esc(t.name)}"></div>
+    <div class="field"><label>Expertise</label><input type="text" id="editTechExp" value="${esc(t.expertise)}"></div>
+    <div class="field"><label>Phone</label><input type="text" id="editTechPhone" value="${esc(t.phone||'')}"></div>
+    <div class="modal-actions">
+      <button class="btn ghost" onclick="closeModal()">Cancel</button>
+      <button class="btn" onclick="submitTechForm(${t.id})">Save</button>
+    </div>
+  `);
+}
+async function submitTechForm(techId){
+  const payload = {
+    name: el('#editTechName').value.trim(),
+    expertise: el('#editTechExp').value.trim(),
+    phone: el('#editTechPhone').value.trim(),
+  };
+  if(!payload.name || !payload.expertise){ toast('Name and expertise required', true); return; }
+  await api('/technicians/' + techId, { method:'PATCH', body: JSON.stringify(payload) });
+  toast('Technician updated');
+  closeModal();
+  loadTechniciansData().then(renderTechGrid);
+}
+async function toggleTechActive(id, current){
+  await api('/technicians/' + id, { method:'PATCH', body: JSON.stringify({ active: current==='active' ? 'inactive' : 'active' }) });
+  loadTechniciansData().then(renderTechGrid);
 }
 async function deleteTech(id){
   await api('/technicians/' + id, { method:'DELETE' });
@@ -1129,10 +1352,11 @@ async function submitNewTech(){
     phone: el('#techPhone').value.trim(),
   };
   if(!payload.name || !payload.expertise){ toast('Name and expertise required', true); return; }
-  await api('/technicians', { method:'POST', body: JSON.stringify(payload) });
+  const res = await api('/technicians', { method:'POST', body: JSON.stringify(payload) });
   toast('Technician added');
   closeModal();
   loadTechniciansData().then(renderTechGrid);
+  if(res.credentials) showCredentialsModal(res.credentials.username, res.credentials.pin);
 }
 
 /* ---- Wardens ---- */
@@ -1159,19 +1383,52 @@ async function renderWardenList(){
     wrap.innerHTML = `<div class="empty"><div class="glyph">&#9673;</div><b>No building selected</b>Add a building first.</div>`;
     return;
   }
-  const wardens = await api('/wardens?property_id=' + propId);
-  if(wardens.length === 0){
+  WARDENS_CACHE = await api('/wardens?property_id=' + propId);
+  if(WARDENS_CACHE.length === 0){
     wrap.innerHTML = `<div class="empty"><div class="glyph">&#9673;</div><b>No wardens in this building</b>Add one with the button above.</div>`;
     return;
   }
-  wrap.innerHTML = wardens.map(w=>`
+  wrap.innerHTML = WARDENS_CACHE.map(w=>`
     <div class="list-row">
       <div class="lr-main">
-        <b>${esc(w.name)}</b>
-        <div class="lr-sub mono">${esc(w.phone) || 'no phone'}</div>
+        <b>${esc(w.name)}</b> ${w.active!=='active' ? '<span class="flag-badge">INACTIVE</span>' : ''}
+        <div class="lr-sub mono">${esc(w.phone) || 'no phone'}${w.username ? ' · @'+esc(w.username) : ''}</div>
       </div>
-      <div class="lr-actions"><button class="btn small danger" onclick="deleteWarden(${w.id})">Delete</button></div>
+      <div class="lr-actions">
+        <button class="btn small ghost" onclick="openWardenForm(${w.id})">Edit</button>
+        <button class="btn small ${w.active==='active'?'warn':'ghost'}" onclick="toggleWardenActive(${w.id},'${w.active}')">${w.active==='active'?'Deactivate':'Reactivate'}</button>
+        <button class="btn small danger" onclick="deleteWarden(${w.id})">Delete</button>
+      </div>
     </div>`).join('');
+}
+let WARDENS_CACHE = [];
+function openWardenForm(wardenId){
+  const w = WARDENS_CACHE.find(x=>x.id===wardenId);
+  if(!w) return;
+  openModal(`
+    <h3>Edit warden</h3>
+    <div class="field"><label>Name</label><input type="text" id="editWardenName" value="${esc(w.name)}"></div>
+    <div class="field"><label>Phone</label><input type="text" id="editWardenPhone" value="${esc(w.phone||'')}"></div>
+    <div class="modal-actions">
+      <button class="btn ghost" onclick="closeModal()">Cancel</button>
+      <button class="btn" onclick="submitWardenForm(${w.id})">Save</button>
+    </div>
+  `);
+}
+async function submitWardenForm(wardenId){
+  const payload = {
+    name: el('#editWardenName').value.trim(),
+    phone: el('#editWardenPhone').value.trim(),
+  };
+  if(!payload.name){ toast('Name required', true); return; }
+  await api('/wardens/' + wardenId, { method:'PATCH', body: JSON.stringify(payload) });
+  toast('Warden updated');
+  closeModal();
+  renderWardenList();
+}
+async function toggleWardenActive(id, current){
+  await api('/wardens/' + id, { method:'PATCH', body: JSON.stringify({ active: current==='active' ? 'inactive' : 'active' }) });
+  renderWardenList();
 }
 async function deleteWarden(id){
   await api('/wardens/' + id, { method:'DELETE' });
@@ -1200,10 +1457,11 @@ async function submitNewWarden(propId){
     phone: el('#wardenPhone').value.trim(),
   };
   if(!payload.name){ toast('Name required', true); return; }
-  await api('/wardens', { method:'POST', body: JSON.stringify(payload) });
+  const res = await api('/wardens', { method:'POST', body: JSON.stringify(payload) });
   toast('Warden added');
   closeModal();
   renderWardenList();
+  if(res.credentials) showCredentialsModal(res.credentials.username, res.credentials.pin);
 }
 
 /* ---- Students ---- */
@@ -1220,18 +1478,51 @@ async function renderStudentList(){
     wrap.innerHTML = `<div class="empty"><div class="glyph">&#9671;</div><b>No building selected</b>Add a building first.</div>`;
     return;
   }
-  const students = await api('/students?property_id=' + propId);
-  if(students.length === 0){
+  STUDENTS_CACHE = await api('/students?property_id=' + propId);
+  if(STUDENTS_CACHE.length === 0){
     wrap.innerHTML = `<div class="empty"><div class="glyph">&#9671;</div><b>No students in this building</b>Add one with the button above.</div>`;
     return;
   }
-  wrap.innerHTML = students.map(s=>`
+  wrap.innerHTML = STUDENTS_CACHE.map(s=>`
     <div class="list-row">
       <div class="lr-main">
-        <b>${esc(s.name)}</b>
-        <div class="lr-sub mono">Room ${esc(s.room_number)}</div>
+        <b>${esc(s.name)}</b> ${s.active!=='active' ? '<span class="flag-badge">INACTIVE</span>' : ''}
+        <div class="lr-sub mono">Room ${esc(s.room_number)}${s.username ? ' · @'+esc(s.username) : ''}</div>
+      </div>
+      <div class="lr-actions">
+        <button class="btn small ghost" onclick="openStudentForm(${s.id})">Edit</button>
+        <button class="btn small ${s.active==='active'?'warn':'ghost'}" onclick="toggleStudentActive(${s.id},'${s.active}')">${s.active==='active'?'Deactivate':'Reactivate'}</button>
       </div>
     </div>`).join('');
+}
+let STUDENTS_CACHE = [];
+function openStudentForm(studentId){
+  const s = STUDENTS_CACHE.find(x=>x.id===studentId);
+  if(!s) return;
+  openModal(`
+    <h3>Edit student</h3>
+    <div class="field"><label>Name</label><input type="text" id="editStudentName" value="${esc(s.name)}"></div>
+    <div class="field"><label>Room number</label><input type="text" id="editStudentRoom" value="${esc(s.room_number)}"></div>
+    <div class="modal-actions">
+      <button class="btn ghost" onclick="closeModal()">Cancel</button>
+      <button class="btn" onclick="submitStudentForm(${s.id})">Save</button>
+    </div>
+  `);
+}
+async function submitStudentForm(studentId){
+  const payload = {
+    name: el('#editStudentName').value.trim(),
+    room_number: el('#editStudentRoom').value.trim(),
+  };
+  if(!payload.name || !payload.room_number){ toast('Name and room number required', true); return; }
+  await api('/students/' + studentId, { method:'PATCH', body: JSON.stringify(payload) });
+  toast('Student updated');
+  closeModal();
+  renderStudentList();
+}
+async function toggleStudentActive(id, current){
+  await api('/students/' + id, { method:'PATCH', body: JSON.stringify({ active: current==='active' ? 'inactive' : 'active' }) });
+  renderStudentList();
 }
 el('#studentBuildingPicker').addEventListener('change', renderStudentList);
 el('#btnRefreshStudents').addEventListener('click', loadStudentsTab);
@@ -1255,10 +1546,11 @@ async function submitNewStudent(propId){
     room_number: el('#studentRoom').value.trim(),
   };
   if(!payload.name || !payload.room_number){ toast('Name and room number required', true); return; }
-  await api('/students', { method:'POST', body: JSON.stringify(payload) });
+  const res = await api('/students', { method:'POST', body: JSON.stringify(payload) });
   toast('Student added');
   closeModal();
   renderStudentList();
+  if(res.credentials) showCredentialsModal(res.credentials.username, res.credentials.pin);
 }
 
 /* ---- Notifications ---- */
@@ -1356,12 +1648,15 @@ async function submitStaffForm(staffId, propId){
   if(staffId){
     await api('/staff/' + staffId, { method:'PATCH', body: JSON.stringify(payload) });
     toast('Staff updated');
+    closeModal();
+    renderStaffList();
   } else {
-    await api('/staff', { method:'POST', body: JSON.stringify({ ...payload, organization_id: SESSION.orgId, property_id: Number(propId) }) });
+    const res = await api('/staff', { method:'POST', body: JSON.stringify({ ...payload, organization_id: SESSION.orgId, property_id: Number(propId) }) });
     toast('Staff added');
+    closeModal();
+    renderStaffList();
+    if(res.credentials) showCredentialsModal(res.credentials.username, res.credentials.pin);
   }
-  closeModal();
-  renderStaffList();
 }
 async function toggleStaffActive(id, current){
   await api('/staff/' + id, { method:'PATCH', body: JSON.stringify({ active: current==='active' ? 'inactive' : 'active' }) });

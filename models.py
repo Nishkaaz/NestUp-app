@@ -24,6 +24,7 @@ class Student(Base):
     property_id = Column(Integer, nullable=False)
     name = Column(String, nullable=False)
     room_number = Column(String, nullable=False)
+    active = Column(String, default="active")
 
 
 class Technician(Base):
@@ -33,6 +34,7 @@ class Technician(Base):
     name = Column(String, nullable=False)
     expertise = Column(String, nullable=False)
     phone = Column(String, nullable=True)
+    active = Column(String, default="active")
 
 
 class Warden(Base):
@@ -41,6 +43,7 @@ class Warden(Base):
     property_id = Column(Integer, nullable=False)
     name = Column(String, nullable=False)
     phone = Column(String, nullable=True)
+    active = Column(String, default="active")
 
 
 class Ticket(Base):
@@ -188,9 +191,7 @@ class EscalationLog(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
 
 
-# ================= PHASE 7: ADMIN OVERSIGHT =================
-# Rooms with capacity — the vacancy overview derives bed slots (A/B/C…) from
-# capacity vs current occupants until Phase 6A-pre introduces a real beds table.
+# ================= PHASE 6A-pre / 7: ROOMS & BEDS =================
 
 class Room(Base):
     __tablename__ = "rooms"
@@ -200,6 +201,16 @@ class Room(Base):
     floor = Column(String, default="1")
     room_type = Column(String, default="non-AC")  # e.g. "AC 2-sharing", "non-AC"
     capacity = Column(Integer, nullable=False, default=1)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class Bed(Base):
+    __tablename__ = "beds"
+    id = Column(Integer, primary_key=True, index=True)
+    room_id = Column(Integer, nullable=False, index=True)
+    label = Column(String, nullable=False)  # "A", "B", "C"...
+    status = Column(String, default="AVAILABLE")  # AVAILABLE | OCCUPIED | BLOCKED
+    student_id = Column(Integer, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
 
 

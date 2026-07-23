@@ -77,6 +77,9 @@
   .tag.status-RESOLVED, .tag.status-CLOSED{ background:var(--green-dim); color:var(--green); }
   .tag.status-REOPENED, .tag.status-UNASSIGNED_ESCALATE{ background:var(--rose-dim); color:var(--rose); }
   .tag.att-PRESENT{ background:var(--green-dim); color:var(--green); }
+  .tag.ok{ background:var(--green-dim); color:var(--green); clip-path:none; border-radius:6px; }
+  .tag.warn{ background:var(--amber-dim); color:var(--amber); clip-path:none; border-radius:6px; }
+  .tag.bad{ background:var(--rose-dim); color:var(--rose); clip-path:none; border-radius:6px; }
   .tag.att-ABSENT{ background:var(--rose-dim); color:var(--rose); }
   .tag.att-LATE{ background:var(--amber-dim); color:var(--amber); }
   .tag.cat{ background:var(--surface-2); color:var(--text-dim); clip-path:none; border-radius:6px; }
@@ -185,6 +188,7 @@
   .bed-chip.avail .bed-label{ color:var(--green); }
   .bed-chip.reserved .bed-label{ color:var(--violet); }
   .bed-chip .bed-actions{ display:flex; gap:5px; margin-top:7px; }
+  .bed-chip .bed-fees{ font-size:10.5px; margin-top:3px; color:var(--text-dim); }
   .cred-box{ background:var(--surface-2); border:1px dashed var(--line); border-radius:10px; padding:14px; text-align:center; font-family:'IBM Plex Mono'; font-size:17px; line-height:1.9; margin:12px 0; }
 </style>
 </head>
@@ -336,6 +340,34 @@
         </div>
       </div>
       <div class="card" style="padding:0;" id="allotmentList"></div>
+    </section>
+
+    <section class="view" id="view-admin-fees">
+      <div class="toolbar">
+        <h2>Fees</h2>
+        <div class="toolbar-actions">
+          <select id="feesBuildingFilter"></select>
+          <button class="btn ghost small" id="btnRefreshFees">&#8635; Refresh</button>
+        </div>
+      </div>
+      <div id="feesSummaryCards"></div>
+
+      <div class="toolbar" style="margin-top:22px;"><h2>Verification queue</h2></div>
+      <div class="card" style="padding:0;" id="proofQueue"></div>
+
+      <div class="toolbar" style="margin-top:22px;"><h2>Defaulters</h2></div>
+      <div class="card" style="padding:0;" id="defaulterList"></div>
+
+      <div class="toolbar" style="margin-top:22px;"><h2>Fee records</h2></div>
+      <div class="card" style="padding:0; overflow-x:auto;" id="feeRecordList"></div>
+
+      <div class="toolbar" style="margin-top:22px;">
+        <h2>Receipts</h2>
+        <div class="toolbar-actions">
+          <input type="text" id="receiptSearch" placeholder="Search receipt no / student">
+        </div>
+      </div>
+      <div class="card" style="padding:0;" id="receiptList"></div>
     </section>
 
     <section class="view" id="view-admin-technicians">
@@ -608,6 +640,7 @@ const TAB_CONFIG = {
     { key:'admin-buildings', label:'Buildings' },
     { key:'admin-rooms', label:'Rooms' },
     { key:'admin-allotments', label:'Allotments' },
+    { key:'admin-fees', label:'Fees' },
     { key:'admin-technicians', label:'Technicians' },
     { key:'admin-wardens', label:'Wardens' },
     { key:'admin-students', label:'Students' },
@@ -674,6 +707,7 @@ async function routeLoad(viewKey){
   if(viewKey === 'admin-buildings') return loadBuildings();
   if(viewKey === 'admin-rooms') return loadRoomsTab();
   if(viewKey === 'admin-allotments') return loadAllotmentsTab();
+  if(viewKey === 'admin-fees') return loadFeesTab();
   if(viewKey === 'admin-technicians') return loadTechniciansData().then(renderTechGrid);
   if(viewKey === 'admin-wardens') return loadWardensTab();
   if(viewKey === 'admin-students') return loadStudentsTab();
@@ -1203,6 +1237,7 @@ async function renderRoomList(){
         <div class="bed-chip ${b.status==='AVAILABLE'?'avail':b.status==='BLOCKED'?'blocked':b.status==='RESERVED'?'reserved':b.status==='BOOKED'?'booked':b.status==='CLEANING'?'cleaning':'occ'}">
           <span class="bed-label">Bed ${esc(b.label)}</span>
           ${b.status==='OCCUPIED' ? esc(b.occupant || 'occupied') : b.status}
+          ${b.fees ? `<div class="bed-fees">${inr(b.fees.paid)} paid · ${inr(b.fees.remaining)} due</div>` : ''}
           <div class="bed-actions">
             ${b.status==='AVAILABLE' ? `
               <button class="btn small ghost" onclick="openAssignModal(${b.id})">Assign</button>
@@ -1349,6 +1384,7 @@ async function renderAllotmentList(){
         <button class="btn small ghost" onclick="viewAllotment(${a.id})">View</button>
         ${a.status==='FORM_SUBMITTED' ? `<button class="btn small" onclick="approveAllotment(${a.id})">Approve</button>
         <button class="btn small warn" onclick="sendBackAllotment(${a.id})">Send back</button>` : ''}
+        ${a.status==='APPROVED' ? `<button class="btn small" onclick="checkInAllotment(${a.id})">Check-in</button>` : ''}
         ${a.status!=='CANCELLED' && !a.payment_verified_by ? `<button class="btn small ghost" onclick="verifyAllotmentPayment(${a.id})">Verify payment</button>` : ''}
         ${a.status!=='CANCELLED' ? `<button class="btn small danger" onclick="cancelAllotment(${a.id})">Cancel</button>` : ''}
       </div>
@@ -1498,6 +1534,123 @@ async function cancelAllotment(id){
   toast('Allotment cancelled');
   renderAllotmentList();
 }
+async function checkInAllotment(id){
+  if(!confirm('Check in this student? The bed becomes OCCUPIED.')) return;
+  await api(`/allotments/${id}/check-in`, { method:'POST', body:'{}' });
+  toast('Checked in — bed is now occupied');
+  renderAllotmentList();
+}
+
+/* ---- Fees (Phase 6B) ---- */
+
+let FEES_DASH = null;
+const PAYMENT_MODES_LIST = ['RTGS','NEFT','IMPS','UPI','Cheque','Cash','Deposit'];
+
+async function loadFeesTab(){
+  await loadOrgProperties();
+  const bf = el('#feesBuildingFilter');
+  const current = bf.value;
+  bf.innerHTML = '<option value="">All buildings</option>' + PROPS.map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join('');
+  if(current && PROPS.some(p=>String(p.id)===current)) bf.value = current;
+  await renderFeesTab();
+}
+async function renderFeesTab(){
+  const p = new URLSearchParams();
+  if(el('#feesBuildingFilter').value) p.set('property_id', el('#feesBuildingFilter').value);
+  FEES_DASH = await api('/admin/fees/dashboard?' + p);
+  el('#feesSummaryCards').innerHTML = FEES_DASH.buildings.map(b=>`
+    <div class="card" style="margin-bottom:10px">
+      <div class="stat-label">${esc(b.building)}</div>
+      <div style="display:flex;gap:18px;flex-wrap:wrap;margin-top:6px">
+        <span class="tag ok">Collected ${inr(b.collected)}</span>
+        <span class="tag warn">Pending ${inr(b.pending)}</span>
+        <span class="tag bad">Overdue ${inr(b.overdue)}</span>
+      </div>
+    </div>`).join('') || `<div class="empty"><b>No buildings</b></div>`;
+  el('#proofQueue').innerHTML = FEES_DASH.proofs.length ? FEES_DASH.proofs.map(pr=>`
+    <div class="list-row">
+      <div class="lr-main">
+        <b>${esc(pr.student)}</b> — ${inr(pr.amount)} · UTR <span class="mono">${esc(pr.utr)}</span>
+        <div class="lr-sub">${esc(pr.fee_label || '')} · ${esc(pr.building || '—')} · <a href="/payment-proofs/${pr.id}/screenshot" target="_blank">screenshot</a></div>
+      </div>
+      <div class="lr-actions">
+        <button class="btn small" onclick="verifyProof(${pr.id})">Verify</button>
+        <button class="btn small warn" onclick="rejectProof(${pr.id})">Reject</button>
+      </div>
+    </div>`).join('') : `<div class="empty" style="padding:18px"><b>No proofs waiting</b>Online payments from students appear here.</div>`;
+  el('#defaulterList').innerHTML = FEES_DASH.defaulters.length ? FEES_DASH.defaulters.map(d=>`
+    <div class="list-row">
+      <div class="lr-main">
+        <b>${esc(d.student)}</b> — ${inr(d.amount)} <span class="tag bad">${d.days_overdue}d overdue</span>
+        <div class="lr-sub">${esc(d.label)} · ${esc(d.building || '—')} · was due ${esc(d.due_date)}</div>
+      </div>
+    </div>`).join('') : `<div class="empty" style="padding:18px"><b>No defaulters</b>No overdue installments.</div>`;
+  el('#feeRecordList').innerHTML = FEES_DASH.records.length ? `<table style="width:100%;border-collapse:collapse;font-size:13px">
+    <tr style="text-align:left;color:var(--text-dim)">
+      <th style="padding:10px 12px">Student</th><th>Building</th><th>Label</th><th>Amount</th><th>Due</th><th>Status</th><th></th>
+    </tr>${FEES_DASH.records.map(r=>`
+    <tr style="border-top:1px solid var(--line)">
+      <td style="padding:10px 12px">${esc(r.student)}</td>
+      <td>${esc(r.building || '—')}</td>
+      <td>${esc(r.label)}</td>
+      <td>${inr(r.amount)}</td>
+      <td>${esc(r.due_date)}</td>
+      <td>${r.status==='PAID' ? `<span class="tag ok">PAID</span>` : r.status==='OVERDUE' ? `<span class="tag bad">OVERDUE</span>` : `<span class="tag warn">PENDING</span>`}${r.pending_proof ? ' <span class="tag">proof</span>' : ''}</td>
+      <td style="text-align:right;padding-right:12px">${r.status!=='PAID' ? `<button class="btn small" onclick="openOfficePayment(${r.id})">Record office payment</button>` : esc(r.paid_date || '')}</td>
+    </tr>`).join('')}</table>`
+    : `<div class="empty" style="padding:18px"><b>No fee records</b></div>`;
+  await renderReceiptTable();
+}
+async function renderReceiptTable(){
+  const q = el('#receiptSearch').value.trim();
+  const receipts = await api('/receipts' + (q ? '?q=' + encodeURIComponent(q) : ''));
+  el('#receiptList').innerHTML = receipts.length ? receipts.map(r=>`
+    <div class="list-row">
+      <div class="lr-main">
+        <b class="mono">${esc(r.receipt_display)}</b> — ${inr(r.amount)} · ${esc(r.payment_mode)} · ${esc(r.payment_date)}
+        <div class="lr-sub">${esc(r.label)} · ${esc(r.student || '—')} · ${esc(r.building || '—')} · ${esc(r.channel)} · received by ${esc(r.received_by)}</div>
+      </div>
+      <div class="lr-actions">
+        <a class="btn small ghost" href="/receipts/${r.id}/pdf" target="_blank">PDF</a>
+      </div>
+    </div>`).join('') : `<div class="empty" style="padding:18px"><b>No receipts</b>Receipts appear here as payments are recorded.</div>`;
+}
+function openOfficePayment(feeId){
+  openModal(`
+    <h3>Record office payment</h3>
+    <div class="field"><label>Payment mode</label>
+      <select id="opMode">${PAYMENT_MODES_LIST.map(m=>`<option>${m}</option>`).join('')}</select></div>
+    <div class="field"><label>Payment date</label><input type="date" id="opDate" value="${todayStr()}"></div>
+    <div id="opResult"></div>
+    <div class="modal-actions">
+      <button class="btn ghost" onclick="closeModal()">Cancel</button>
+      <button class="btn" onclick="submitOfficePayment(${feeId})">Save &amp; generate receipt</button>
+    </div>
+  `);
+}
+async function submitOfficePayment(feeId){
+  const res = await api(`/fee-records/${feeId}/pay-office`, { method:'POST',
+    body: JSON.stringify({ payment_mode: el('#opMode').value, payment_date: el('#opDate').value || null }) });
+  el('#opResult').innerHTML = `<div class="cred-box">Receipt <b>${esc(res.receipt.receipt_display)}</b> generated —
+    <a href="/receipts/${res.receipt.id}/pdf" target="_blank">open PDF</a></div>`;
+  toast('Payment recorded — receipt ' + res.receipt.receipt_display);
+  renderFeesTab();
+}
+async function verifyProof(id){
+  const res = await api(`/payment-proofs/${id}/verify`, { method:'POST', body:'{}' });
+  toast('Verified — receipt ' + res.receipt.receipt_display + ' generated');
+  renderFeesTab();
+}
+async function rejectProof(id){
+  const note = prompt('Rejection note for the student:');
+  if(note === null) return;
+  await api(`/payment-proofs/${id}/reject`, { method:'POST', body: JSON.stringify({ note }) });
+  toast('Proof rejected — the student can re-upload');
+  renderFeesTab();
+}
+el('#feesBuildingFilter').addEventListener('change', renderFeesTab);
+el('#btnRefreshFees').addEventListener('click', loadFeesTab);
+el('#receiptSearch').addEventListener('input', renderReceiptTable);
 
 /* ---- Technicians ---- */
 

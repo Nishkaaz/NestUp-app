@@ -55,6 +55,17 @@
   .badge.PENDING{ background:var(--amber-dim); color:var(--amber); }
   .badge.VERIFIED{ background:var(--green-dim); color:var(--green); }
   .badge.REJECTED{ background:var(--rose-dim); color:var(--rose); }
+  .badge.PAID{ background:var(--green-dim); color:var(--green); }
+  .badge.OVERDUE{ background:var(--rose-dim); color:var(--rose); }
+  .fee-row{ padding:10px 0; border-bottom:1px solid var(--line); font-size:13px; }
+  .fee-row:last-child{ border-bottom:none; }
+  .fee-head{ display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+  .fee-head .fee-label{ flex:1; min-width:140px; font-weight:600; }
+  .fee-meta{ color:var(--text-dim); font-size:12px; margin-top:2px; }
+  .pay-box{ display:flex; gap:8px; margin-top:8px; flex-wrap:wrap; align-items:center; }
+  .pay-box input{ flex:1; min-width:120px; }
+  .fee-note{ font-size:12px; margin-top:6px; color:var(--amber); }
+  .fee-note.rejected{ color:var(--rose); }
   .doc-row{ display:flex; align-items:center; gap:10px; padding:10px 0; border-bottom:1px solid var(--line); font-size:13px; flex-wrap:wrap; }
   .doc-row:last-child{ border-bottom:none; }
   .doc-row .doc-name{ flex:1; min-width:120px; }
@@ -161,6 +172,17 @@
     </div>
     <button class="btn btn-ghost" id="uploadBtn" style="width:100%">Upload document</button>
     <div id="docList" style="margin-top:12px"></div>
+  </div>
+
+  <!-- (e) my fees + receipts (Phase 6B) -->
+  <div class="card" id="fees" style="display:none">
+    <h2>My Fees</h2>
+    <div class="card-sub">Installments, balances and receipts.</div>
+    <div class="summary-grid" id="feeSummary"></div>
+    <div id="feeNextDue" style="margin:12px 0 4px"></div>
+    <div id="feeList"></div>
+    <h2 style="margin-top:18px">My Receipts</h2>
+    <div id="receiptList"></div>
   </div>
 </div>
 <div class="toast-wrap" id="toastWrap"></div>
@@ -305,6 +327,67 @@ document.getElementById("uploadBtn").addEventListener("click", async ()=>{
 
 document.getElementById("homeBtn").addEventListener("click", ()=>{ location.href = "/"; });
 
+/* ---- My Fees (Phase 6B) ---- */
+
+async function loadFees(){
+  let data;
+  try{ data = await api("/my/fees"); }catch(e){ return; }
+  const card = document.getElementById("fees");
+  if(!data || !data.summary){ card.style.display = "none"; return; }
+  card.style.display = "";
+  const s = data.summary;
+  document.getElementById("feeSummary").innerHTML = [
+    ["Total", inr(s.total)], ["Paid", inr(s.paid)], ["Remaining", inr(s.remaining)],
+  ].map(([k,v])=>`<div class="sum-item"><div class="k">${k}</div><div class="v">${v}</div></div>`).join("");
+  const nd = s.next_due;
+  document.getElementById("feeNextDue").innerHTML = nd
+    ? `<div class="fee-note" style="margin:0">Next due: ${esc(nd.label)} — ${inr(nd.amount)} on ${esc(nd.due_date)} (${nd.days_left >= 0 ? nd.days_left + " day(s) left" : -nd.days_left + " day(s) overdue"})</div>`
+    : "";
+  document.getElementById("feeList").innerHTML = data.rows.length ? data.rows.map(f=>`
+    <div class="fee-row">
+      <div class="fee-head">
+        <div class="fee-label">${esc(f.label)}</div>
+        <span class="badge ${f.status}">${f.status}</span>
+      </div>
+      <div class="fee-meta">${inr(f.amount)} · due ${esc(f.due_date)}${f.paid_date ? " · paid " + esc(f.paid_date) : ""}</div>
+      ${f.pending_proof ? `<div class="fee-note">Payment proof uploaded — verification pending.</div>` : ""}
+      ${!f.pending_proof && f.proof_status === "REJECTED" && f.proof_note ? `<div class="fee-note rejected">Last proof rejected: ${esc(f.proof_note)}</div>` : ""}
+      ${f.status !== "PAID" && !f.pending_proof ? `
+        <div class="pay-box">
+          <input type="file" id="payFile_${f.id}" accept="image/*,.pdf">
+          <input type="text" id="payUtr_${f.id}" placeholder="UTR / transaction ID">
+          <button class="btn btn-ghost" onclick="payOnline(${f.id})">Pay Online</button>
+        </div>` : ""}
+    </div>`).join("") : `<div class="empty">No fee records yet.</div>`;
+  await loadReceipts();
+}
+
+async function payOnline(feeId){
+  const fileInput = document.getElementById("payFile_" + feeId);
+  const utr = document.getElementById("payUtr_" + feeId).value.trim();
+  if(!fileInput.files.length){ toast("Choose a payment screenshot first", true); return; }
+  if(!utr){ toast("Enter the UTR / transaction ID", true); return; }
+  const fd = new FormData();
+  fd.append("file", fileInput.files[0]);
+  fd.append("utr", utr);
+  try{
+    await api("/fee-records/" + feeId + "/pay-online", { method:"POST", body: fd });
+    toast("Payment proof uploaded — the office will verify it");
+    await loadFees();
+  }catch(err){ toast(err.message, true); }
+}
+
+async function loadReceipts(){
+  const receipts = await api("/my/receipts");
+  const wrap = document.getElementById("receiptList");
+  if(!receipts.length){ wrap.innerHTML = `<div class="empty">No receipts yet.</div>`; return; }
+  wrap.innerHTML = receipts.map(r=>`
+    <div class="doc-row">
+      <div class="doc-name"><a href="/receipts/${r.id}/pdf" target="_blank">${esc(r.receipt_display)}</a></div>
+      <div class="doc-cat">${esc(r.label)} · ${inr(r.amount)} · ${esc(r.payment_date)}</div>
+    </div>`).join("");
+}
+
 (async function boot(){
   try{
     const me = await api("/auth/me");
@@ -317,6 +400,7 @@ document.getElementById("homeBtn").addEventListener("click", ()=>{ location.href
     await loadAllotment();
     await loadCategories();
     await loadDocuments();
+    await loadFees();
   }catch(err){ toast(err.message, true); }
 })();
 </script>

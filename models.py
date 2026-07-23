@@ -224,8 +224,11 @@ class FeeRecord(Base):
     label = Column(String, nullable=False)  # e.g. "Rent - July 2026"
     amount = Column(Integer, nullable=False)  # in rupees
     due_date = Column(String, nullable=False)  # ISO date
-    status = Column(String, default="PENDING")  # PENDING | PAID (OVERDUE is derived: PENDING past due_date)
+    status = Column(String, default="PENDING")  # PENDING | PAID | VOID (OVERDUE is derived: PENDING past due_date)
     paid_date = Column(String, nullable=True)
+    allotment_id = Column(Integer, nullable=True)  # set when auto-created from an approved allotment
+    installment_no = Column(Integer, nullable=True)  # 1-based installment number within the allotment
+    escalation_level = Column(String, default="")  # "" -> reminded -> management -> admin (fee ladder)
     created_at = Column(DateTime, default=datetime.utcnow)
 
 
@@ -322,3 +325,38 @@ class DocumentCategory(Base):
     id = Column(Integer, primary_key=True, index=True)
     organization_id = Column(Integer, nullable=False)
     label = Column(String, nullable=False)
+
+
+# ================= PHASE 6B: FEES & RECEIPTS =================
+
+class PaymentProof(Base):
+    __tablename__ = "payment_proofs"
+    id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(Integer, nullable=False)
+    fee_record_id = Column(Integer, nullable=False)
+    student_id = Column(Integer, nullable=False)
+    utr = Column(String, nullable=False)  # UTR / transaction ID typed by the student
+    screenshot_path = Column(String, nullable=False)
+    status = Column(String, default="PENDING")  # PENDING | VERIFIED | REJECTED
+    review_note = Column(String, nullable=True)
+    reviewed_by = Column(Integer, nullable=True)
+    reviewed_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class Receipt(Base):
+    __tablename__ = "receipts"
+    id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(Integer, nullable=False)
+    receipt_no = Column(Integer, nullable=False)  # sequential per org; displayed as R-{org}-{no:05d}
+    fee_record_id = Column(Integer, nullable=True)  # set for installment payments
+    allotment_id = Column(Integer, nullable=True)  # set for booking-amount receipts
+    student_id = Column(Integer, nullable=True)  # NULL only for pre-approval booking receipts
+    label = Column(String, nullable=False)  # what was paid for
+    amount = Column(Integer, nullable=False)  # in rupees
+    payment_mode = Column(String, nullable=False)  # one of PAYMENT_MODES
+    payment_date = Column(String, nullable=False)  # ISO date
+    channel = Column(String, nullable=False)  # OFFICE | ONLINE | BOOKING
+    received_by = Column(String, nullable=False)  # name of whoever received/verified
+    pdf_path = Column(String, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow)

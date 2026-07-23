@@ -9,7 +9,8 @@ from models import (Base, Ticket, Technician, Notification, Student, AttendanceR
                     Organization, Property, Warden, Staff, TaskTemplate, TaskInstance,
                     TaskSubitem, TaskPhoto, StaffAttendance, BuildingSettings, EscalationLog,
                     AppUser, AuthSession, Room, Bed, FeeRecord,
-                    Allotment, AllotmentAudit, Document, DocumentCategory)
+                    Allotment, AllotmentAudit, Document, DocumentCategory,
+                    PaymentProof, Receipt)
 from llm_extractor import extract_complaint_details, analyze_feedback
 from notifications import send_notification
 from datetime import datetime, date, timedelta
@@ -34,6 +35,9 @@ ensure_column("students", "active", "active VARCHAR DEFAULT 'active'")
 ensure_column("technicians", "active", "active VARCHAR DEFAULT 'active'")
 ensure_column("wardens", "active", "active VARCHAR DEFAULT 'active'")
 ensure_column("app_users", "allotment_id", "allotment_id INTEGER")
+ensure_column("fee_records", "allotment_id", "allotment_id INTEGER")
+ensure_column("fee_records", "installment_no", "installment_no INTEGER")
+ensure_column("fee_records", "escalation_level", "escalation_level VARCHAR DEFAULT ''")
 
 
 def backfill_beds(db):
@@ -97,6 +101,12 @@ os.makedirs(UPLOAD_DIR, exist_ok=True)
 DOC_UPLOAD_DIR = os.path.join("uploads", "documents")
 os.makedirs(DOC_UPLOAD_DIR, exist_ok=True)
 DOC_MAX_BYTES = 10 * 1024 * 1024  # 10 MB
+
+PROOF_UPLOAD_DIR = os.path.join("uploads", "payment_proofs")
+os.makedirs(PROOF_UPLOAD_DIR, exist_ok=True)
+
+RECEIPT_DIR = os.path.join("uploads", "receipts")
+os.makedirs(RECEIPT_DIR, exist_ok=True)
 
 DEFAULT_DOCUMENT_CATEGORIES = ["ID Proof", "Passport Photo", "College ID / Bonafide", "Guardian ID"]
 
@@ -269,6 +279,18 @@ class DocumentCategoryCreate(BaseModel):
 
 class DocumentReview(BaseModel):
     status: str  # VERIFIED | REJECTED
+    note: str | None = None
+
+class FeeRecordUpdate(BaseModel):
+    label: str | None = None
+    amount: int | None = None
+    due_date: str | None = None
+
+class OfficePaymentInput(BaseModel):
+    payment_mode: str
+    payment_date: str | None = None  # ISO date, defaults to today
+
+class ProofRejectInput(BaseModel):
     note: str | None = None
 
 
@@ -928,6 +950,7 @@ def start_task_engine():
     scheduler = BackgroundScheduler()
     scheduler.add_job(generate_instances_job, CronTrigger(hour=0, minute=5))
     scheduler.add_job(escalation_job, IntervalTrigger(seconds=30))
+    scheduler.add_job(fee_escalation_job, CronTrigger(hour=9, minute=17))
     scheduler.start()
 
 
@@ -1026,7 +1049,15 @@ def compute_modules(user: AppUser, db: Session) -> list:
                 "ov-vacancy", "admin"]
     modules = []
     if "student" in roles:
-        modules += ["my-complaints", "my-attendance"]
+        if user.allotment_id:
+            # allotment-based student: attendance/complaints unlock only after check-in
+            # (their bed is OCCUPIED); before that they only see admission + fees
+            bed_occupied = user.student_id and db.query(Bed).filter(
+                Bed.student_id == user.student_id, Bed.status == "OCCUPIED").first()
+            if bed_occupied:
+                modules += ["my-complaints", "my-attendance"]
+        else:
+            modules += ["my-complaints", "my-attendance"]
     if "technician" in roles:
         modules += ["ticket-inbox"]
     if "staff" in roles:
@@ -1042,6 +1073,9 @@ def compute_modules(user: AppUser, db: Session) -> list:
         # staged applicants (and approved students, who keep the link) reach their
         # admission form / documents page
         modules += ["admission"]
+    if user.allotment_id:
+        # staged/approved students get the fees tile (installments appear after approval)
+        modules += ["my-fees"]
     return modules
 
 
@@ -1067,12 +1101,25 @@ def room_payload(room: Room, db: Session) -> dict:
     beds = db.query(Bed).filter(Bed.room_id == room.id).order_by(Bed.label).all()
     names = {s.id: s.name for s in db.query(Student).filter(
         Student.id.in_([b.student_id for b in beds if b.student_id])).all()} if any(b.student_id for b in beds) else {}
+    bed_rows = []
+    for b in beds:
+        row = {"id": b.id, "label": b.label, "status": b.status,
+               "student_id": b.student_id, "occupant": names.get(b.student_id)}
+        if b.student_id:
+            fees = db.query(FeeRecord).filter(FeeRecord.student_id == b.student_id,
+                                              FeeRecord.status != "VOID").all()
+            row["fees"] = {
+                "paid": sum(f.amount for f in fees if f.status == "PAID"),
+                "remaining": sum(f.amount for f in fees if f.status == "PENDING"),
+            }
+        else:
+            row["fees"] = None
+        bed_rows.append(row)
     return {
         "id": room.id, "property_id": room.property_id, "room_number": room.room_number,
         "floor": room.floor, "room_type": room.room_type, "capacity": room.capacity,
         "occupied": sum(1 for b in beds if b.status == "OCCUPIED"),
-        "beds": [{"id": b.id, "label": b.label, "status": b.status,
-                  "student_id": b.student_id, "occupant": names.get(b.student_id)} for b in beds],
+        "beds": bed_rows,
     }
 
 
@@ -1451,6 +1498,15 @@ def approve_allotment(allotment_id: int, db: Session = Depends(get_db),
     if applicant:
         applicant.roles = "student"
         applicant.student_id = student.id  # allotment_id stays, so the admission page remains reachable
+    # Phase 6B: one fee record per installment from the approved allotment
+    installments = json.loads(a.installments or "[]")
+    n = len(installments)
+    for i, inst in enumerate(installments, start=1):
+        db.add(FeeRecord(organization_id=a.organization_id, property_id=a.property_id,
+                         student_id=student.id,
+                         label=f"Installment {i} of {n} — {a.admission_no}",
+                         amount=int(inst["amount"]), due_date=inst["due_date"],
+                         status="PENDING", allotment_id=a.id, installment_no=i))
     write_allotment_audit(db, a.id, "approved", user)
     db.commit()
     return allotment_payload(a, db)
@@ -1489,6 +1545,10 @@ def cancel_allotment(allotment_id: int, data: CancelInput, db: Session = Depends
     applicant = db.query(AppUser).filter(AppUser.id == a.app_user_id).first()
     if applicant:
         applicant.active = "inactive"
+    # Phase 6B: void unpaid installment fee records created from this allotment
+    for fee in db.query(FeeRecord).filter(FeeRecord.allotment_id == a.id,
+                                          FeeRecord.status == "PENDING").all():
+        fee.status = "VOID"
     write_allotment_audit(db, a.id, "cancelled", user, note=data.note)
     db.commit()
     return allotment_payload(a, db)
@@ -1501,8 +1561,556 @@ def verify_allotment_payment(allotment_id: int, db: Session = Depends(get_db),
     a.payment_verified_by = user.id
     a.payment_verified_at = datetime.utcnow()
     write_allotment_audit(db, a.id, "payment_verified", user)
+    # Phase 6B: the verified booking amount gets its own receipt (idempotent — one per allotment)
+    existing = db.query(Receipt).filter(Receipt.allotment_id == a.id, Receipt.channel == "BOOKING").first()
+    if not existing:
+        form = json.loads(a.form_data) if a.form_data else {}
+        create_receipt(
+            db,
+            organization_id=a.organization_id, property_id=a.property_id,
+            student_id=a.student_id,  # NULL if payment is verified before approval
+            label=f"Booking Amount — {a.admission_no}",
+            amount=a.booking_amount,
+            payment_mode=form.get("payment_mode") or "Cash",
+            payment_date=form.get("payment_date") or date.today().isoformat(),
+            channel="BOOKING", received_by=user.name,
+            allotment_id=a.id, room_id=a.room_id, bed_id=a.bed_id,
+        )
     db.commit()
     return allotment_payload(a, db)
+
+
+@app.post("/allotments/{allotment_id}/check-in")
+def check_in_allotment(allotment_id: int, db: Session = Depends(get_db),
+                       user: AppUser = Depends(require_user)):
+    """Move-in: bed BOOKED -> OCCUPIED; unlocks the student's attendance/complaint modules."""
+    a = db.query(Allotment).filter(Allotment.id == allotment_id).first()
+    if not a:
+        raise HTTPException(status_code=404, detail="Allotment not found")
+    roles = user_roles(user, db)
+    is_admin = "admin" in roles and a.organization_id == user.organization_id
+    is_warden = "warden" in roles and user.property_id == a.property_id
+    if not (is_admin or is_warden):
+        raise HTTPException(status_code=403, detail="Forbidden")
+    if a.status != "APPROVED":
+        raise HTTPException(status_code=400, detail=f"Only an APPROVED allotment can be checked in (now {a.status})")
+    bed = db.query(Bed).filter(Bed.id == a.bed_id).first()
+    if not bed or bed.status != "BOOKED":
+        raise HTTPException(status_code=400, detail="Bed is not BOOKED for this allotment")
+    bed.status = "OCCUPIED"  # student_id already set at approval
+    write_allotment_audit(db, a.id, "checked_in", user)
+    db.commit()
+    return allotment_payload(a, db)
+
+
+# ================= PHASE 6B: FEES, PAYMENTS & RECEIPTS =================
+
+def _pdf_escape(text) -> str:
+    return str(text).replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+
+
+def _inr_grouped(n: int) -> str:
+    """Indian digit grouping: 45000 -> '45,000' (₹ itself isn't in the base PDF fonts)."""
+    s = str(int(n or 0))
+    if len(s) <= 3:
+        return s
+    head, tail = s[:-3], s[-3:]
+    groups = []
+    while len(head) > 2:
+        groups.insert(0, head[-2:])
+        head = head[:-2]
+    if head:
+        groups.insert(0, head)
+    return ",".join(groups) + "," + tail
+
+
+def receipt_display_no(r: Receipt) -> str:
+    return f"R-{r.organization_id}-{r.receipt_no:05d}"
+
+
+def generate_receipt_pdf(receipt: Receipt, org_name: str, student_name: str,
+                         building: str, room_label: str, bed_label: str) -> str:
+    """Hand-rolled minimal single-page A4 PDF receipt (no dependencies).
+
+    Writes uploads/receipts/receipt_{org}_{no}.pdf and returns the path.
+    """
+    os.makedirs(RECEIPT_DIR, exist_ok=True)
+    location = " — ".join(x for x in [building,
+                                      f"Room {room_label}" if room_label else "",
+                                      f"Bed {bed_label}" if bed_label else ""] if x)
+    ops = []
+
+    def text(x, y, size, s, bold=False):
+        ops.append(f"BT /{'F2' if bold else 'F1'} {size} Tf {x} {y} Td ({_pdf_escape(s)}) Tj ET")
+
+    text(60, 786, 18, org_name, bold=True)
+    text(60, 762, 13, "FEE RECEIPT", bold=True)
+    ops.append("1 w 60 748 m 535 748 l S")
+    y = 722
+    for label, value in [
+        ("Receipt No:", receipt_display_no(receipt)),
+        ("Date:", receipt.payment_date),
+        ("Received From:", student_name),
+        ("Building / Room / Bed:", location or "-"),
+        ("Particulars:", receipt.label),
+        ("Amount:", f"Rs. {_inr_grouped(receipt.amount)}"),
+        ("Amount in Words:", amount_in_words(receipt.amount)),
+        ("Payment Mode:", f"{receipt.payment_mode} ({receipt.channel})"),
+        ("Received By:", receipt.received_by),
+    ]:
+        text(60, y, 11, label, bold=True)
+        text(210, y, 11, value)
+        y -= 20
+    ops.append("0.5 w 60 90 m 535 90 l S")
+    text(60, 72, 9, "This is a computer-generated receipt and does not require a signature.")
+    # cp1252 covers the em-dash used in labels; anything else degrades to '?'
+    content_bytes = "\n".join(ops).encode("cp1252", errors="replace")
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] "
+        b"/Resources << /Font << /F1 4 0 R /F2 5 0 R >> >> /Contents 6 0 R >>",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>",
+        b"<< /Length " + str(len(content_bytes)).encode() + b" >>\nstream\n" + content_bytes + b"\nendstream",
+    ]
+    out = bytearray(b"%PDF-1.4\n")
+    offsets = []
+    for i, body in enumerate(objects, start=1):
+        offsets.append(len(out))
+        out += f"{i} 0 obj\n".encode() + body + b"\nendobj\n"
+    xref_pos = len(out)
+    out += f"xref\n0 {len(objects) + 1}\n".encode()
+    out += b"0000000000 65535 f \n"
+    for off in offsets:
+        out += f"{off:010d} 00000 n \n".encode()
+    out += f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n".encode()
+    path = os.path.join(RECEIPT_DIR, f"receipt_{receipt.organization_id}_{receipt.receipt_no}.pdf")
+    with open(path, "wb") as f:
+        f.write(bytes(out))
+    return path
+
+
+def create_receipt(db: Session, *, organization_id: int, property_id: int | None = None,
+                   student_id: int | None = None, label: str, amount: int,
+                   payment_mode: str, payment_date: str, channel: str, received_by: str,
+                   fee_record_id: int | None = None, allotment_id: int | None = None,
+                   room_id: int | None = None, bed_id: int | None = None) -> Receipt:
+    """Create a receipt with the next per-org number (MAX+1 in the same commit —
+    SQLite is single-writer, so no gaps/duplicates) and generate its PDF."""
+    last = db.query(Receipt).filter(Receipt.organization_id == organization_id)\
+        .order_by(Receipt.receipt_no.desc()).first()
+    receipt = Receipt(organization_id=organization_id,
+                      receipt_no=(last.receipt_no if last else 0) + 1,
+                      fee_record_id=fee_record_id, allotment_id=allotment_id,
+                      student_id=student_id, label=label, amount=amount,
+                      payment_mode=payment_mode, payment_date=payment_date,
+                      channel=channel, received_by=received_by, pdf_path="")
+    db.add(receipt)
+    db.flush()
+    org = db.query(Organization).filter(Organization.id == organization_id).first()
+    student = db.query(Student).filter(Student.id == student_id).first() if student_id else None
+    prop = db.query(Property).filter(Property.id == property_id).first() if property_id else None
+    if not prop and student:
+        prop = db.query(Property).filter(Property.id == student.property_id).first()
+    room = db.query(Room).filter(Room.id == room_id).first() if room_id else None
+    bed = db.query(Bed).filter(Bed.id == bed_id).first() if bed_id else None
+    if not bed and student:
+        bed = db.query(Bed).filter(Bed.student_id == student.id).first()
+        if bed and not room:
+            room = db.query(Room).filter(Room.id == bed.room_id).first()
+    receipt.pdf_path = generate_receipt_pdf(
+        receipt, org.name if org else "", student.name if student else "—",
+        prop.name if prop else "", room.room_number if room else "", bed.label if bed else "")
+    db.commit()
+    db.refresh(receipt)
+    return receipt
+
+
+def receipt_payload(r: Receipt, db: Session) -> dict:
+    student = db.query(Student).filter(Student.id == r.student_id).first() if r.student_id else None
+    prop = None
+    if r.fee_record_id:
+        fee = db.query(FeeRecord).filter(FeeRecord.id == r.fee_record_id).first()
+        if fee:
+            prop = db.query(Property).filter(Property.id == fee.property_id).first()
+    if not prop and r.allotment_id:
+        a = db.query(Allotment).filter(Allotment.id == r.allotment_id).first()
+        if a:
+            prop = db.query(Property).filter(Property.id == a.property_id).first()
+    if not prop and student:
+        prop = db.query(Property).filter(Property.id == student.property_id).first()
+    return {
+        "id": r.id, "receipt_no": r.receipt_no, "receipt_display": receipt_display_no(r),
+        "organization_id": r.organization_id, "property_id": prop.id if prop else None,
+        "fee_record_id": r.fee_record_id, "allotment_id": r.allotment_id,
+        "student_id": r.student_id, "student": student.name if student else None,
+        "building": prop.name if prop else None,
+        "label": r.label, "amount": r.amount, "payment_mode": r.payment_mode,
+        "payment_date": r.payment_date, "channel": r.channel, "received_by": r.received_by,
+        "created_at": r.created_at.isoformat() if r.created_at else None,
+    }
+
+
+def proof_payload(p: PaymentProof, db: Session) -> dict:
+    student = db.query(Student).filter(Student.id == p.student_id).first()
+    fee = db.query(FeeRecord).filter(FeeRecord.id == p.fee_record_id).first()
+    prop = db.query(Property).filter(Property.id == fee.property_id).first() if fee else None
+    return {
+        "id": p.id, "fee_record_id": p.fee_record_id, "student_id": p.student_id,
+        "student": student.name if student else f"#{p.student_id}",
+        "building": prop.name if prop else None,
+        "fee_label": fee.label if fee else None, "amount": fee.amount if fee else None,
+        "utr": p.utr, "status": p.status, "review_note": p.review_note,
+        "reviewed_by": p.reviewed_by,
+        "reviewed_at": p.reviewed_at.isoformat() if p.reviewed_at else None,
+        "created_at": p.created_at.isoformat() if p.created_at else None,
+    }
+
+
+def get_org_fee(fee_id: int, user: AppUser, db: Session) -> FeeRecord:
+    fee = db.query(FeeRecord).filter(FeeRecord.id == fee_id).first()
+    if not fee:
+        raise HTTPException(status_code=404, detail="Fee record not found")
+    if fee.organization_id != user.organization_id:
+        raise HTTPException(status_code=403, detail="Forbidden")
+    return fee
+
+
+@app.patch("/fee-records/{fee_id}")
+def update_fee_record(fee_id: int, update: FeeRecordUpdate, db: Session = Depends(get_db),
+                      user: AppUser = Depends(require_modules("admin"))):
+    """Edit amount/due date/label — only before the first payment against the allotment."""
+    fee = get_org_fee(fee_id, user, db)
+    if fee.status != "PENDING":
+        raise HTTPException(status_code=400, detail="Only PENDING fee records can be edited")
+    if fee.allotment_id is not None:
+        locked = db.query(Receipt).filter(Receipt.allotment_id == fee.allotment_id).first()
+    else:
+        locked = db.query(Receipt).filter(Receipt.fee_record_id == fee.id).first()
+    if locked:
+        raise HTTPException(status_code=400, detail="Fee records are locked once a receipt exists for this allotment")
+    for key, value in {k: v for k, v in update.dict().items() if v is not None}.items():
+        setattr(fee, key, value)
+    db.commit()
+    db.refresh(fee)
+    return row_to_dict(fee)
+
+
+@app.post("/fee-records/{fee_id}/pay-office")
+def pay_fee_office(fee_id: int, data: OfficePaymentInput, db: Session = Depends(get_db),
+                   user: AppUser = Depends(require_modules("admin", "exceptions"))):
+    """Admin/management records a physical (cash/UPI-at-desk) payment -> instant receipt."""
+    fee = get_org_fee(fee_id, user, db)
+    if fee.status != "PENDING":
+        raise HTTPException(status_code=400, detail=f"Fee is {fee.status} — only PENDING fees can be paid")
+    if data.payment_mode not in PAYMENT_MODES:
+        raise HTTPException(status_code=400, detail=f"Payment mode must be one of {', '.join(PAYMENT_MODES)}")
+    paid_date = data.payment_date or date.today().isoformat()
+    fee.status = "PAID"
+    fee.paid_date = paid_date
+    receipt = create_receipt(
+        db,
+        organization_id=fee.organization_id, property_id=fee.property_id,
+        student_id=fee.student_id, label=fee.label, amount=fee.amount,
+        payment_mode=data.payment_mode, payment_date=paid_date,
+        channel="OFFICE", received_by=user.name,
+        fee_record_id=fee.id, allotment_id=fee.allotment_id,
+    )
+    return {"fee": row_to_dict(fee), "receipt": receipt_payload(receipt, db)}
+
+
+@app.post("/fee-records/{fee_id}/pay-online")
+async def pay_fee_online(fee_id: int, file: UploadFile = File(...), utr: str = Form(...),
+                         db: Session = Depends(get_db), user: AppUser = Depends(require_user)):
+    """Student uploads a payment screenshot + UTR; admin verifies it one-tap later."""
+    fee = db.query(FeeRecord).filter(FeeRecord.id == fee_id).first()
+    if not fee:
+        raise HTTPException(status_code=404, detail="Fee record not found")
+    if not user.student_id or user.student_id != fee.student_id:
+        raise HTTPException(status_code=403, detail="Forbidden")
+    if fee.status != "PENDING":
+        raise HTTPException(status_code=400, detail=f"Fee is {fee.status} — only PENDING fees can be paid")
+    if db.query(PaymentProof).filter(PaymentProof.fee_record_id == fee.id,
+                                     PaymentProof.status == "PENDING").first():
+        raise HTTPException(status_code=400, detail="A payment proof is already awaiting verification")
+    if not utr.strip():
+        raise HTTPException(status_code=400, detail="UTR / transaction ID is required")
+    ext = os.path.splitext(file.filename or "")[1].lower() or ".bin"
+    filename = f"proof_{uuid.uuid4().hex}{ext}"
+    with open(os.path.join(PROOF_UPLOAD_DIR, filename), "wb") as f:
+        f.write(await file.read())
+    proof = PaymentProof(organization_id=fee.organization_id, fee_record_id=fee.id,
+                         student_id=fee.student_id, utr=utr.strip(),
+                         screenshot_path=f"uploads/payment_proofs/{filename}")
+    db.add(proof)
+    db.commit()
+    db.refresh(proof)
+    return proof_payload(proof, db)
+
+
+@app.get("/payment-proofs")
+def list_payment_proofs(status: str = "PENDING", db: Session = Depends(get_db),
+                        user: AppUser = Depends(require_modules("admin", "exceptions"))):
+    """Verification queue of online payment proofs, scoped to the user's org."""
+    query = db.query(PaymentProof).filter(PaymentProof.organization_id == user.organization_id)
+    if status:
+        query = query.filter(PaymentProof.status == status.upper())
+    return [proof_payload(p, db) for p in query.order_by(PaymentProof.id.desc()).all()]
+
+
+@app.get("/payment-proofs/{proof_id}/screenshot")
+def get_proof_screenshot(proof_id: int, db: Session = Depends(get_db),
+                         user: AppUser = Depends(require_user)):
+    """Same scoping as documents: the student owner or admin/management of that org."""
+    proof = db.query(PaymentProof).filter(PaymentProof.id == proof_id).first()
+    if not proof:
+        raise HTTPException(status_code=404, detail="Payment proof not found")
+    roles = user_roles(user, db)
+    is_owner = user.student_id is not None and user.student_id == proof.student_id
+    is_reviewer = bool(roles & {"admin", "management"}) and proof.organization_id == user.organization_id
+    if not (is_owner or is_reviewer):
+        raise HTTPException(status_code=403, detail="Forbidden")
+    if not os.path.exists(proof.screenshot_path):
+        raise HTTPException(status_code=404, detail="File missing on disk")
+    return FileResponse(proof.screenshot_path)
+
+
+def _get_org_proof(proof_id: int, user: AppUser, db: Session) -> PaymentProof:
+    proof = db.query(PaymentProof).filter(PaymentProof.id == proof_id).first()
+    if not proof:
+        raise HTTPException(status_code=404, detail="Payment proof not found")
+    if proof.organization_id != user.organization_id:
+        raise HTTPException(status_code=403, detail="Forbidden")
+    return proof
+
+
+@app.post("/payment-proofs/{proof_id}/verify")
+def verify_payment_proof(proof_id: int, db: Session = Depends(get_db),
+                         user: AppUser = Depends(require_modules("admin", "exceptions"))):
+    """One-tap verify: proof VERIFIED, fee PAID, receipt issued."""
+    proof = _get_org_proof(proof_id, user, db)
+    if proof.status != "PENDING":
+        raise HTTPException(status_code=400, detail=f"Proof is already {proof.status}")
+    fee = db.query(FeeRecord).filter(FeeRecord.id == proof.fee_record_id).first()
+    if not fee or fee.status != "PENDING":
+        raise HTTPException(status_code=400, detail="The linked fee is no longer pending")
+    proof.status = "VERIFIED"
+    proof.reviewed_by = user.id
+    proof.reviewed_at = datetime.utcnow()
+    fee.status = "PAID"
+    fee.paid_date = date.today().isoformat()
+    receipt = create_receipt(
+        db,
+        organization_id=fee.organization_id, property_id=fee.property_id,
+        student_id=fee.student_id, label=fee.label, amount=fee.amount,
+        payment_mode="UPI", payment_date=fee.paid_date,
+        channel="ONLINE", received_by=user.name,
+        fee_record_id=fee.id, allotment_id=fee.allotment_id,
+    )
+    return {"proof": proof_payload(proof, db), "fee": row_to_dict(fee),
+            "receipt": receipt_payload(receipt, db)}
+
+
+@app.post("/payment-proofs/{proof_id}/reject")
+def reject_payment_proof(proof_id: int, data: ProofRejectInput, db: Session = Depends(get_db),
+                         user: AppUser = Depends(require_modules("admin", "exceptions"))):
+    """Reject with a note — the student may re-upload."""
+    proof = _get_org_proof(proof_id, user, db)
+    if proof.status != "PENDING":
+        raise HTTPException(status_code=400, detail=f"Proof is already {proof.status}")
+    proof.status = "REJECTED"
+    proof.review_note = data.note
+    proof.reviewed_by = user.id
+    proof.reviewed_at = datetime.utcnow()
+    db.commit()
+    return proof_payload(proof, db)
+
+
+@app.get("/receipts")
+def list_receipts(property_id: int | None = None, q: str | None = None,
+                  db: Session = Depends(get_db),
+                  user: AppUser = Depends(require_modules("admin", "exceptions"))):
+    """All receipts of the user's org; q matches the receipt number or student name."""
+    rows = [receipt_payload(r, db) for r in db.query(Receipt).filter(
+        Receipt.organization_id == user.organization_id).order_by(Receipt.id.desc()).all()]
+    if property_id is not None:
+        rows = [r for r in rows if r["property_id"] == property_id]
+    if q:
+        needle = q.strip().lower()
+        rows = [r for r in rows if needle in r["receipt_display"].lower()
+                or (r["student"] and needle in r["student"].lower())]
+    return rows
+
+
+@app.get("/my/receipts")
+def my_receipts(db: Session = Depends(get_db), user: AppUser = Depends(require_user)):
+    """The student's own receipts — never anyone else's."""
+    if not user.student_id:
+        return []
+    rows = db.query(Receipt).filter(Receipt.student_id == user.student_id,
+                                    Receipt.organization_id == user.organization_id)\
+        .order_by(Receipt.id.desc()).all()
+    return [receipt_payload(r, db) for r in rows]
+
+
+@app.get("/receipts/{receipt_id}/pdf")
+def get_receipt_pdf(receipt_id: int, db: Session = Depends(get_db),
+                    user: AppUser = Depends(require_user)):
+    """Serves the receipt PDF to the student owner or admin/management of that org."""
+    r = db.query(Receipt).filter(Receipt.id == receipt_id).first()
+    if not r:
+        raise HTTPException(status_code=404, detail="Receipt not found")
+    roles = user_roles(user, db)
+    is_owner = user.student_id is not None and r.student_id == user.student_id
+    is_reviewer = bool(roles & {"admin", "management"}) and r.organization_id == user.organization_id
+    if not (is_owner or is_reviewer):
+        raise HTTPException(status_code=403, detail="Forbidden")
+    if not r.pdf_path or not os.path.exists(r.pdf_path):
+        raise HTTPException(status_code=404, detail="PDF missing on disk")
+    return FileResponse(r.pdf_path, media_type="application/pdf",
+                        filename=f"{receipt_display_no(r)}.pdf")
+
+
+@app.get("/admin/fees/dashboard")
+def admin_fees_dashboard(property_id: int | None = None, db: Session = Depends(get_db),
+                         user: AppUser = Depends(require_modules("admin", "exceptions"))):
+    """Per-building collected/pending/overdue, defaulters, fee rows and the proof queue."""
+    props = admin_org_properties(user, db)
+    if property_id is not None:
+        props = [p for p in props if p.id == property_id]
+    prop_names = {p.id: p.name for p in props}
+    records = db.query(FeeRecord).filter(FeeRecord.property_id.in_(prop_names.keys()),
+                                         FeeRecord.status != "VOID").all()
+    students = {s.id: s for s in db.query(Student).filter(
+        Student.property_id.in_(prop_names.keys())).all()}
+    today = date.today()
+    today_iso = today.isoformat()
+    pending_proof_fees = {p.fee_record_id for p in db.query(PaymentProof).filter(
+        PaymentProof.organization_id == user.organization_id,
+        PaymentProof.status == "PENDING").all()}
+    buildings = []
+    for p in props:
+        recs = [r for r in records if r.property_id == p.id]
+        buildings.append({
+            "property_id": p.id, "building": p.name,
+            "collected": sum(r.amount for r in recs if r.status == "PAID"),
+            "pending": sum(r.amount for r in recs if r.status == "PENDING" and r.due_date >= today_iso),
+            "overdue": sum(r.amount for r in recs if r.status == "PENDING" and r.due_date < today_iso),
+        })
+    rows = []
+    defaulters = []
+    for r in records:
+        student = students.get(r.student_id)
+        student_name = student.name if student else f"#{r.student_id}"
+        derived = "PAID" if r.status == "PAID" else ("OVERDUE" if r.due_date < today_iso else "PENDING")
+        rows.append({
+            "id": r.id, "student": student_name, "building": prop_names.get(r.property_id),
+            "room": student.room_number if student else "—", "label": r.label,
+            "amount": r.amount, "due_date": r.due_date, "status": derived,
+            "paid_date": r.paid_date, "pending_proof": r.id in pending_proof_fees,
+        })
+        if derived == "OVERDUE":
+            defaulters.append({
+                "student": student_name, "building": prop_names.get(r.property_id),
+                "label": r.label, "amount": r.amount, "due_date": r.due_date,
+                "days_overdue": (today - date.fromisoformat(r.due_date)).days,
+            })
+    rows.sort(key=lambda r: (r["building"] or "", r["due_date"]))
+    defaulters.sort(key=lambda d: d["days_overdue"], reverse=True)
+    proofs = db.query(PaymentProof).filter(PaymentProof.organization_id == user.organization_id,
+                                           PaymentProof.status == "PENDING")\
+        .order_by(PaymentProof.id.desc()).all()
+    return {"buildings": buildings, "defaulters": defaulters, "records": rows,
+            "proofs": [proof_payload(p, db) for p in proofs]}
+
+
+@app.get("/my/fees")
+def my_fees(db: Session = Depends(get_db), user: AppUser = Depends(require_user)):
+    """The student's own fee records + summary. OVERDUE is derived, VOID is hidden."""
+    fees = db.query(FeeRecord).filter(FeeRecord.student_id == user.student_id,
+                                      FeeRecord.status != "VOID")\
+        .order_by(FeeRecord.due_date).all() if user.student_id else []
+    today = date.today()
+    today_iso = today.isoformat()
+    rows = []
+    for f in fees:
+        derived = "PAID" if f.status == "PAID" else ("OVERDUE" if f.due_date < today_iso else "PENDING")
+        latest_proof = db.query(PaymentProof).filter(PaymentProof.fee_record_id == f.id)\
+            .order_by(PaymentProof.id.desc()).first()
+        rows.append({
+            "id": f.id, "label": f.label, "amount": f.amount, "due_date": f.due_date,
+            "status": derived, "paid_date": f.paid_date,
+            "pending_proof": bool(latest_proof and latest_proof.status == "PENDING"),
+            "proof_status": latest_proof.status if latest_proof else None,
+            "proof_note": latest_proof.review_note if latest_proof else None,
+        })
+    total = sum(f.amount for f in fees)
+    paid = sum(f.amount for f in fees if f.status == "PAID")
+    next_due = None
+    upcoming = [f for f in fees if f.status == "PENDING"]
+    if upcoming:
+        f = upcoming[0]
+        next_due = {"label": f.label, "amount": f.amount, "due_date": f.due_date,
+                    "days_left": (date.fromisoformat(f.due_date) - today).days}
+    return {"rows": rows,
+            "summary": {"total": total, "paid": paid, "remaining": total - paid,
+                        "next_due": next_due}}
+
+
+# ---- Overdue escalation (fees ladder): reminder -> management -> admin ----
+def run_fee_escalation(db: Session) -> int:
+    """Fire due fee-escalation steps. Idempotent via fee_records.escalation_level."""
+    today = date.today()
+    fired = 0
+    fees = db.query(FeeRecord).filter(FeeRecord.status == "PENDING").all()
+    for fee in fees:
+        try:
+            due = date.fromisoformat(fee.due_date)
+        except (ValueError, TypeError):
+            continue
+        days = (today - due).days  # >0 overdue, <0 days until due
+        level = fee.escalation_level or ""
+        student = db.query(Student).filter(Student.id == fee.student_id).first()
+        prop = db.query(Property).filter(Property.id == fee.property_id).first()
+        student_name = student.name if student else f"#{fee.student_id}"
+        building = prop.name if prop else f"building #{fee.property_id}"
+        if days == -3 and level == "":
+            send_notification(
+                recipient=f"student:{fee.student_id}",
+                message=f"Reminder: {fee.label} of ₹{fee.amount} is due on {fee.due_date} (3 days left)")
+            fee.escalation_level = "reminded"
+            fired += 1
+        elif days > 0 and level in ("", "reminded"):
+            send_notification(
+                recipient="management",
+                message=f"Overdue installment: {student_name}, {building}, ₹{fee.amount}, {days} days overdue")
+            fee.escalation_level = "management"
+            fired += 1
+        elif days >= 7 and level == "management":
+            send_notification(
+                recipient="admin",
+                message=f"Overdue installment: {student_name}, {building}, ₹{fee.amount}, {days} days overdue — needs admin follow-up")
+            fee.escalation_level = "admin"
+            fired += 1
+    db.commit()
+    return fired
+
+
+def fee_escalation_job():
+    db = SessionLocal()
+    try:
+        run_fee_escalation(db)
+    finally:
+        db.close()
+
+
+@app.post("/admin/run-fee-escalation")
+def run_fee_escalation_now(db: Session = Depends(get_db),
+                           user: AppUser = Depends(require_modules("admin"))):
+    """Run the fee escalation ladder on demand (the scheduler also runs it daily at 09:17)."""
+    fired = run_fee_escalation(db)
+    return {"message": f"Fee escalation check complete, {fired} notification(s) sent"}
 
 
 # ================= PHASE 6A: DOCUMENTS =================
@@ -2368,6 +2976,8 @@ def overview_fees(property_id: int | None = None, status: str = "all",
     status = status.lower()
     rows = []
     for r in records:
+        if r.status == "VOID":
+            continue  # cancelled-allotment fee records are voided, never shown
         derived = "PAID" if r.status == "PAID" else ("OVERDUE" if r.due_date < today else "PENDING")
         if status != "all" and derived.lower() != status:
             continue

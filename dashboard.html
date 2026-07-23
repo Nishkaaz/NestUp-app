@@ -178,8 +178,12 @@
   .bed-chip.avail{ border-color:var(--green); background:var(--green-dim); }
   .bed-chip.occ{ background:var(--surface-2); color:var(--text-dim); }
   .bed-chip.blocked{ border-color:var(--amber); background:var(--amber-dim); color:var(--amber); }
+  .bed-chip.reserved{ border-color:var(--violet); background:var(--violet-dim); color:var(--violet); }
+  .bed-chip.booked{ border-color:var(--amber); background:var(--amber-dim); color:var(--amber); }
+  .bed-chip.cleaning{ border-color:var(--accent); background:var(--accent-dim); color:var(--accent); }
   .bed-chip .bed-label{ font-weight:700; display:block; margin-bottom:2px; }
   .bed-chip.avail .bed-label{ color:var(--green); }
+  .bed-chip.reserved .bed-label{ color:var(--violet); }
   .bed-chip .bed-actions{ display:flex; gap:5px; margin-top:7px; }
   .cred-box{ background:var(--surface-2); border:1px dashed var(--line); border-radius:10px; padding:14px; text-align:center; font-family:'IBM Plex Mono'; font-size:17px; line-height:1.9; margin:12px 0; }
 </style>
@@ -312,6 +316,26 @@
         </div>
       </div>
       <div id="roomsList"></div>
+    </section>
+
+    <section class="view" id="view-admin-allotments">
+      <div class="toolbar">
+        <h2>Allotments</h2>
+        <div class="toolbar-actions">
+          <select id="allotBuildingFilter"></select>
+          <select id="allotStatusFilter">
+            <option value="">All statuses</option>
+            <option value="RESERVED">Reserved</option>
+            <option value="FORM_SUBMITTED">Form submitted</option>
+            <option value="SENT_BACK">Sent back</option>
+            <option value="APPROVED">Approved</option>
+            <option value="CANCELLED">Cancelled</option>
+          </select>
+          <button class="btn" id="btnNewAllotment">+ New allotment</button>
+          <button class="btn ghost small" id="btnRefreshAllotments">&#8635; Refresh</button>
+        </div>
+      </div>
+      <div class="card" style="padding:0;" id="allotmentList"></div>
     </section>
 
     <section class="view" id="view-admin-technicians">
@@ -583,6 +607,7 @@ const TAB_CONFIG = {
     { key:'admin-tickets', label:'Tickets' },
     { key:'admin-buildings', label:'Buildings' },
     { key:'admin-rooms', label:'Rooms' },
+    { key:'admin-allotments', label:'Allotments' },
     { key:'admin-technicians', label:'Technicians' },
     { key:'admin-wardens', label:'Wardens' },
     { key:'admin-students', label:'Students' },
@@ -648,6 +673,7 @@ async function routeLoad(viewKey){
   if(viewKey === 'admin-tickets') return loadAdminTickets();
   if(viewKey === 'admin-buildings') return loadBuildings();
   if(viewKey === 'admin-rooms') return loadRoomsTab();
+  if(viewKey === 'admin-allotments') return loadAllotmentsTab();
   if(viewKey === 'admin-technicians') return loadTechniciansData().then(renderTechGrid);
   if(viewKey === 'admin-wardens') return loadWardensTab();
   if(viewKey === 'admin-students') return loadStudentsTab();
@@ -1174,14 +1200,16 @@ async function renderRoomList(){
         <button class="btn small danger" onclick="deleteRoom(${r.id})">Delete</button>
       </div>
       <div class="beds">${r.beds.map(b=>`
-        <div class="bed-chip ${b.status==='AVAILABLE'?'avail':b.status==='BLOCKED'?'blocked':'occ'}">
+        <div class="bed-chip ${b.status==='AVAILABLE'?'avail':b.status==='BLOCKED'?'blocked':b.status==='RESERVED'?'reserved':b.status==='BOOKED'?'booked':b.status==='CLEANING'?'cleaning':'occ'}">
           <span class="bed-label">Bed ${esc(b.label)}</span>
           ${b.status==='OCCUPIED' ? esc(b.occupant || 'occupied') : b.status}
           <div class="bed-actions">
             ${b.status==='AVAILABLE' ? `
               <button class="btn small ghost" onclick="openAssignModal(${b.id})">Assign</button>
               <button class="btn small warn" onclick="setBedStatus(${b.id},'BLOCKED')">Block</button>` : ''}
-            ${b.status==='OCCUPIED' ? `<button class="btn small ghost" onclick="vacateBed(${b.id})">Vacate</button>` : ''}
+            ${b.status==='OCCUPIED' ? `<button class="btn small ghost" onclick="vacateBed(${b.id})">Vacate</button>
+              <button class="btn small ghost" onclick="setBedStatus(${b.id},'CLEANING')">Cleaning</button>` : ''}
+            ${b.status==='CLEANING' ? `<button class="btn small ghost" onclick="setBedStatus(${b.id},'AVAILABLE')">Ready</button>` : ''}
             ${b.status==='BLOCKED' ? `<button class="btn small ghost" onclick="setBedStatus(${b.id},'AVAILABLE')">Unblock</button>` : ''}
           </div>
         </div>`).join('')}</div>
@@ -1274,6 +1302,202 @@ async function submitAssign(bedId){
 el('#roomBuildingPicker').addEventListener('change', renderRoomList);
 el('#btnRefreshRooms').addEventListener('click', loadRoomsTab);
 el('#btnNewRoom').addEventListener('click', ()=>openRoomForm(null));
+
+/* ---- Allotments ---- */
+
+let ALLOTMENTS = [];
+let ALLOT_ROOMS = [];
+
+const ALLOT_STATUS_LABEL = { RESERVED:'Reserved', FORM_SUBMITTED:'Form submitted', SENT_BACK:'Sent back', APPROVED:'Approved', CANCELLED:'Cancelled' };
+const ALLOT_STATUS_COLOR = {
+  RESERVED:['var(--violet-dim)','var(--violet)'], FORM_SUBMITTED:['var(--amber-dim)','var(--amber)'],
+  SENT_BACK:['var(--rose-dim)','var(--rose)'], APPROVED:['var(--green-dim)','var(--green)'],
+  CANCELLED:['var(--surface-2)','var(--text-dim)'],
+};
+function allotBadge(status){
+  const c = ALLOT_STATUS_COLOR[status] || ['var(--surface-2)','var(--text-dim)'];
+  return `<span class="tag" style="clip-path:none;border-radius:6px;background:${c[0]};color:${c[1]}">${ALLOT_STATUS_LABEL[status] || status}</span>`;
+}
+function inr(n){ return '₹' + Number(n||0).toLocaleString('en-IN'); }
+
+async function loadAllotmentsTab(){
+  await loadOrgProperties();
+  const bf = el('#allotBuildingFilter');
+  const current = bf.value;
+  bf.innerHTML = '<option value="">All buildings</option>' + PROPS.map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join('');
+  if(current && PROPS.some(p=>String(p.id)===current)) bf.value = current;
+  await renderAllotmentList();
+}
+async function renderAllotmentList(){
+  const p = new URLSearchParams();
+  if(el('#allotBuildingFilter').value) p.set('property_id', el('#allotBuildingFilter').value);
+  if(el('#allotStatusFilter').value) p.set('status', el('#allotStatusFilter').value);
+  ALLOTMENTS = await api('/allotments?' + p);
+  const wrap = el('#allotmentList');
+  if(ALLOTMENTS.length === 0){
+    wrap.innerHTML = `<div class="empty" style="padding:18px"><div class="glyph">&#9671;</div><b>No allotments</b>Create one with the button above.</div>`;
+    return;
+  }
+  wrap.innerHTML = ALLOTMENTS.map(a=>`
+    <div class="list-row">
+      <div class="lr-main">
+        <b>${esc(a.student_name)}</b> ${allotBadge(a.status)}
+        <div class="lr-sub mono">${esc(a.admission_no)} · ${esc(a.property_name)} · Room ${esc(a.room_number)} · Bed ${esc(a.bed_label)}</div>
+        <div class="lr-sub">${inr(a.negotiated_total)} · booking ${inr(a.booking_amount)} · ${esc(a.start_date)} → ${esc(a.end_date)} · by ${esc(a.created_by_name || '—')}${a.ground_staff_name ? ' · ground: ' + esc(a.ground_staff_name) : ''}</div>
+      </div>
+      <div class="lr-actions">
+        <button class="btn small ghost" onclick="viewAllotment(${a.id})">View</button>
+        ${a.status==='FORM_SUBMITTED' ? `<button class="btn small" onclick="approveAllotment(${a.id})">Approve</button>
+        <button class="btn small warn" onclick="sendBackAllotment(${a.id})">Send back</button>` : ''}
+        ${a.status!=='CANCELLED' && !a.payment_verified_by ? `<button class="btn small ghost" onclick="verifyAllotmentPayment(${a.id})">Verify payment</button>` : ''}
+        ${a.status!=='CANCELLED' ? `<button class="btn small danger" onclick="cancelAllotment(${a.id})">Cancel</button>` : ''}
+      </div>
+    </div>`).join('');
+}
+el('#allotBuildingFilter').addEventListener('change', renderAllotmentList);
+el('#allotStatusFilter').addEventListener('change', renderAllotmentList);
+el('#btnRefreshAllotments').addEventListener('click', loadAllotmentsTab);
+el('#btnNewAllotment').addEventListener('click', openAllotmentForm);
+
+async function openAllotmentForm(){
+  await loadOrgProperties();
+  if(PROPS.length === 0){ toast('Add a building first', true); return; }
+  const staff = await api('/staff?organization_id=' + SESSION.orgId);
+  openModal(`
+    <h3>New allotment</h3>
+    <div class="field"><label>Building</label>
+      <select id="alBuilding">${PROPS.map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select></div>
+    <div class="field"><label>Room</label><select id="alRoom"></select></div>
+    <div class="field"><label>Bed (available only)</label><select id="alBed"></select></div>
+    <div class="field"><label>Student name</label><input type="text" id="alStudentName"></div>
+    <div class="field"><label>Student phone</label><input type="text" id="alStudentPhone"></div>
+    <div class="field"><label>Negotiated total (₹)</label><input type="number" id="alTotal" min="0"></div>
+    <div class="field"><label>Booking amount (₹)</label><input type="number" id="alBooking" min="0"></div>
+    <div class="field"><label>Start date</label><input type="date" id="alStart"></div>
+    <div class="field"><label>End date</label><input type="date" id="alEnd"></div>
+    <div class="field"><label>Ground staff</label>
+      <select id="alGround"><option value="">— none —</option>${staff.map(s=>`<option value="${s.id}">${esc(s.name)}</option>`).join('')}</select></div>
+    <div class="field"><label>Installments</label>
+      <div id="alInstallments"></div>
+      <button type="button" class="btn small ghost" onclick="addInstallmentRow()">+ Add installment</button></div>
+    <div class="modal-actions">
+      <button class="btn ghost" onclick="closeModal()">Cancel</button>
+      <button class="btn" onclick="submitAllotment()">Create allotment</button>
+    </div>
+  `);
+  el('#alBuilding').addEventListener('change', fillAllotmentRooms);
+  el('#alRoom').addEventListener('change', fillAllotmentBeds);
+  await fillAllotmentRooms();
+}
+async function fillAllotmentRooms(){
+  ALLOT_ROOMS = await api('/rooms?property_id=' + el('#alBuilding').value);
+  el('#alRoom').innerHTML = ALLOT_ROOMS.length
+    ? ALLOT_ROOMS.map(r=>`<option value="${r.id}">Room ${esc(r.room_number)} (${esc(r.room_type)})</option>`).join('')
+    : '<option value="">— no rooms —</option>';
+  fillAllotmentBeds();
+}
+function fillAllotmentBeds(){
+  const room = ALLOT_ROOMS.find(r=>String(r.id)===el('#alRoom').value);
+  const beds = room ? room.beds.filter(b=>b.status==='AVAILABLE') : [];
+  el('#alBed').innerHTML = beds.length
+    ? beds.map(b=>`<option value="${b.id}">Bed ${esc(b.label)}</option>`).join('')
+    : '<option value="">— no available beds —</option>';
+}
+function addInstallmentRow(){
+  const row = document.createElement('div');
+  row.style.cssText = 'display:flex;gap:8px;margin-top:6px';
+  row.innerHTML = `<input type="number" placeholder="Amount ₹" class="al-inst-amount" style="flex:1">
+    <input type="date" class="al-inst-date" style="flex:1">
+    <button type="button" class="btn small danger" onclick="this.parentElement.remove()">×</button>`;
+  el('#alInstallments').appendChild(row);
+}
+async function submitAllotment(){
+  const installments = [];
+  document.querySelectorAll('#alInstallments > div').forEach(row=>{
+    const amount = Number(row.querySelector('.al-inst-amount').value);
+    const due = row.querySelector('.al-inst-date').value;
+    if(amount && due) installments.push({ amount, due_date: due });
+  });
+  const body = {
+    property_id: Number(el('#alBuilding').value),
+    room_id: Number(el('#alRoom').value),
+    bed_id: Number(el('#alBed').value),
+    student_name: el('#alStudentName').value.trim(),
+    student_phone: el('#alStudentPhone').value.trim() || null,
+    negotiated_total: Number(el('#alTotal').value),
+    booking_amount: Number(el('#alBooking').value),
+    start_date: el('#alStart').value,
+    end_date: el('#alEnd').value,
+    installments,
+    ground_staff_id: el('#alGround').value ? Number(el('#alGround').value) : null,
+  };
+  if(!body.student_name || !body.bed_id || !body.negotiated_total || !body.start_date || !body.end_date){
+    toast('Building, room, bed, name, total and dates are required', true); return;
+  }
+  const created = await api('/allotments', { method:'POST', body: JSON.stringify(body) });
+  closeModal();
+  renderAllotmentList();
+  if(created.credentials) showCredentialsModal(created.credentials.username, created.credentials.pin);
+}
+
+async function viewAllotment(id){
+  const a = await api('/allotments/' + id);
+  const f = a.form_data || {};
+  const summaryRows = [
+    ['Ad Sl No', a.ad_sl_no], ['Admission No', a.admission_no],
+    ['Building', a.property_name], ['Room', a.room_number], ['Bed', a.bed_label],
+    ['Stay', `${a.start_date} → ${a.end_date}`],
+    ['Total fees', inr(a.negotiated_total)], ['Booking amount', inr(a.booking_amount)],
+    ['Ground staff', a.ground_staff_name || '—'],
+  ];
+  const FORM_LABELS = { admission_type:'Admission type', student_name:'Student name', student_mobile:'Student mobile',
+    student_email:'Student e-mail', gender:'Gender', state:'State', city:'City', father_name:"Father's name",
+    father_mobile:"Father's mobile", father_email:"Father's e-mail", mother_name:"Mother's name",
+    mother_mobile:"Mother's mobile", mother_email:"Mother's email", college_name:'College', course_name:'Course',
+    year_semester:'Year/Semester', remarks:'Remarks', amount_in_words:'Amount in words',
+    payment_mode:'Payment mode', payment_ref_no:'Payment ref no.', payment_date:'Payment date' };
+  const formHtml = Object.keys(FORM_LABELS).length && a.form_data
+    ? Object.entries(FORM_LABELS).map(([k,label])=>`<div class="lr-sub"><b style="color:var(--text)">${label}:</b> ${esc(f[k] ?? '—')}</div>`).join('')
+    : '<div class="lr-sub">Form not submitted yet.</div>';
+  const auditHtml = (a.audit || []).map(r=>
+    `<div class="lr-sub mono">${esc(r.action.replace('_',' '))} — ${esc(r.actor_name || '—')} · ${esc((r.created_at||'').replace('T',' ').slice(0,19))}${r.note ? ' · ' + esc(r.note) : ''}</div>`).join('') || '<div class="lr-sub">No audit entries.</div>';
+  openModal(`
+    <h3>${esc(a.student_name)} ${allotBadge(a.status)}</h3>
+    <div style="max-height:60vh;overflow-y:auto">
+      ${summaryRows.map(([k,v])=>`<div class="lr-sub"><b style="color:var(--text)">${k}:</b> ${esc(v)}</div>`).join('')}
+      ${a.installments.length ? `<div class="lr-sub"><b style="color:var(--text)">Installments:</b> ${a.installments.map(i=>inr(i.amount)+' due '+esc(i.due_date)).join(' · ')}</div>` : ''}
+      ${a.correction_note ? `<div class="lr-sub" style="color:var(--rose)"><b style="color:var(--rose)">Correction note:</b> ${esc(a.correction_note)}</div>` : ''}
+      <h3 style="margin-top:14px">Admission form</h3>${formHtml}
+      <h3 style="margin-top:14px">Audit trail</h3>${auditHtml}
+      <div class="lr-sub" style="margin-top:8px">Created by ${esc(a.created_by_name||'—')} · Approved by ${esc(a.approved_by_name||'—')}${a.approved_at ? ' at '+esc(a.approved_at.replace('T',' ').slice(0,19)) : ''} · Payment verified by ${esc(a.payment_verified_by_name||'—')}${a.payment_verified_at ? ' at '+esc(a.payment_verified_at.replace('T',' ').slice(0,19)) : ''}</div>
+    </div>
+    <div class="modal-actions"><button class="btn ghost" onclick="closeModal()">Close</button></div>
+  `);
+}
+async function approveAllotment(id){
+  if(!confirm('Approve this admission? The bed will be BOOKED and the student record created.')) return;
+  await api(`/allotments/${id}/approve`, { method:'POST', body:'{}' });
+  toast('Admission approved — student created');
+  renderAllotmentList();
+}
+async function sendBackAllotment(id){
+  const note = prompt('Correction note for the applicant:');
+  if(note === null) return;
+  await api(`/allotments/${id}/send-back`, { method:'POST', body: JSON.stringify({ note }) });
+  toast('Sent back for correction');
+  renderAllotmentList();
+}
+async function verifyAllotmentPayment(id){
+  await api(`/allotments/${id}/verify-payment`, { method:'POST', body:'{}' });
+  toast('Booking payment verified');
+  renderAllotmentList();
+}
+async function cancelAllotment(id){
+  if(!confirm('Cancel this allotment? The bed returns to AVAILABLE and the applicant login is deactivated.')) return;
+  await api(`/allotments/${id}/cancel`, { method:'POST', body:'{}' });
+  toast('Allotment cancelled');
+  renderAllotmentList();
+}
 
 /* ---- Technicians ---- */
 

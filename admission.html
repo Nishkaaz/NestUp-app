@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Hostel Ops — My Admission</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&family=IBM+Plex+Mono:wght@500;600&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --bg:#12161f; --surface:#1a202c; --surface-2:#212838; --line:#2a3244;
+    --text:#e7eaf1; --text-dim:#8b93a7; --accent:#2dd4bf; --accent-dim:#1a4a45;
+    --rose:#f0577a; --rose-dim:#3d1e28;
+    --amber:#f0b429; --amber-dim:#3d3218;
+    --green:#34d399; --green-dim:#14332a;
+    --violet:#a78bfa; --violet-dim:#2c2645;
+  }
+  *{ box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  body{ margin:0; background:var(--bg); color:var(--text); font-family:'Inter',sans-serif; -webkit-font-smoothing:antialiased; }
+  h1,h2,h3{ font-family:'Space Grotesk',sans-serif; }
+  .app{ max-width:640px; margin:0 auto; min-height:100vh; padding:24px 20px 60px; }
+  .hdr{ display:flex; align-items:center; gap:12px; margin-bottom:18px; }
+  .avatar{ width:48px; height:48px; border-radius:13px; background:var(--accent-dim); border:1px solid var(--accent);
+           color:var(--accent); display:flex; align-items:center; justify-content:center;
+           font-family:'Space Grotesk'; font-weight:700; font-size:18px; }
+  .hdr-name{ font-family:'Space Grotesk'; font-size:20px; font-weight:700; }
+  .hdr-sub{ color:var(--text-dim); font-size:12.5px; margin-top:2px; }
+  .hdr-right{ margin-left:auto; }
+  .card{ background:var(--surface); border:1px solid var(--line); border-radius:14px; padding:18px 20px; margin-bottom:14px; }
+  .card h2{ font-size:15px; margin:0 0 14px; }
+  .card-sub{ color:var(--text-dim); font-size:12px; margin:-8px 0 14px; }
+  .summary-grid{ display:grid; grid-template-columns:1fr 1fr; gap:10px 16px; }
+  .sum-item .k{ font-size:10.5px; text-transform:uppercase; letter-spacing:.6px; color:var(--text-dim); font-weight:600; }
+  .sum-item .v{ font-size:14px; font-weight:600; margin-top:2px; }
+  .field{ margin-bottom:12px; }
+  label{ display:block; font-size:12px; color:var(--text-dim); font-weight:600; margin-bottom:5px; }
+  input, select, textarea{ width:100%; background:var(--surface-2); color:var(--text); border:1px solid var(--line);
+         border-radius:9px; font-family:'Inter',sans-serif; font-size:14px; padding:9px 12px; }
+  input:focus, select:focus, textarea:focus{ outline:none; border-color:var(--accent); }
+  input[readonly]{ color:var(--text-dim); border-style:dashed; }
+  .row2{ display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+  .btn{ display:inline-flex; align-items:center; justify-content:center; gap:8px; border:none; border-radius:11px;
+        font-family:'Space Grotesk',sans-serif; font-size:14px; font-weight:600; cursor:pointer; padding:11px 18px; transition:.15s; }
+  .btn:active{ transform:scale(.97); }
+  .btn-primary{ background:var(--accent); color:#0b1514; width:100%; }
+  .btn-ghost{ background:var(--surface-2); color:var(--text); border:1px solid var(--line); }
+  .banner{ border-radius:12px; padding:14px 16px; font-size:13.5px; margin-bottom:16px; line-height:1.55; border:1px solid var(--line); background:var(--surface); }
+  .banner.RESERVED{ border-color:var(--violet); background:var(--violet-dim); color:var(--violet); }
+  .banner.FORM_SUBMITTED{ border-color:var(--amber); background:var(--amber-dim); color:var(--amber); }
+  .banner.SENT_BACK{ border-color:var(--rose); background:var(--rose-dim); color:var(--rose); }
+  .banner.APPROVED{ border-color:var(--green); background:var(--green-dim); color:var(--green); }
+  .banner.CANCELLED{ border-color:var(--rose); background:var(--rose-dim); color:var(--rose); }
+  .banner b{ display:block; font-family:'Space Grotesk'; margin-bottom:3px; }
+  .badge{ display:inline-block; border-radius:999px; padding:2px 10px; font-size:11px; font-weight:600; }
+  .badge.PENDING{ background:var(--amber-dim); color:var(--amber); }
+  .badge.VERIFIED{ background:var(--green-dim); color:var(--green); }
+  .badge.REJECTED{ background:var(--rose-dim); color:var(--rose); }
+  .doc-row{ display:flex; align-items:center; gap:10px; padding:10px 0; border-bottom:1px solid var(--line); font-size:13px; flex-wrap:wrap; }
+  .doc-row:last-child{ border-bottom:none; }
+  .doc-row .doc-name{ flex:1; min-width:120px; }
+  .doc-row .doc-cat{ color:var(--text-dim); font-size:12px; }
+  .doc-note{ width:100%; font-size:12px; color:var(--rose); }
+  .empty{ color:var(--text-dim); font-size:13px; padding:10px 0; }
+  .toast-wrap{ position:fixed; bottom:20px; left:50%; transform:translateX(-50%); z-index:99; display:flex; flex-direction:column; gap:8px; }
+  .toast{ background:var(--surface-2); border:1px solid var(--line); border-left:3px solid var(--accent);
+          padding:12px 16px; border-radius:10px; font-size:13.5px; max-width:360px; }
+  .toast.err{ border-left-color:var(--rose); }
+  a{ color:var(--accent); }
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="hdr">
+    <div class="avatar" id="avatar">?</div>
+    <div>
+      <div class="hdr-name" id="helloName">My Admission</div>
+      <div class="hdr-sub" id="helloSub"></div>
+    </div>
+    <div class="hdr-right"><button class="btn btn-ghost" id="homeBtn">Home</button></div>
+  </div>
+
+  <div class="banner" id="statusBanner" style="display:none"></div>
+
+  <!-- (a) read-only allotment summary -->
+  <div class="card">
+    <h2>Allotment details</h2>
+    <div class="card-sub">Finalised at the office — read-only.</div>
+    <div class="summary-grid" id="summaryGrid"></div>
+  </div>
+
+  <!-- (b)+(c) admission form -->
+  <form class="card" id="admissionForm">
+    <h2>Admission form</h2>
+    <div class="card-sub">Fill this once. Admin reviews it before your bed is booked.</div>
+
+    <div class="field"><label>Admission Type</label>
+      <select id="f_admission_type">
+        <option value="New">New</option>
+        <option value="Renewal">Renewal</option>
+      </select>
+    </div>
+    <div class="row2">
+      <div class="field"><label>Student Name</label><input id="f_student_name"></div>
+      <div class="field"><label>Student Mobile</label><input id="f_student_mobile" inputmode="tel"></div>
+    </div>
+    <div class="field"><label>Student E-Mail</label><input id="f_student_email" type="email"></div>
+    <div class="row2">
+      <div class="field"><label>Gender</label>
+        <select id="f_gender">
+          <option value="">— select —</option>
+          <option>Male</option><option>Female</option><option>Other</option>
+        </select>
+      </div>
+      <div class="field"><label>City</label><input id="f_city"></div>
+    </div>
+    <div class="field"><label>State</label><input id="f_state"></div>
+    <div class="row2">
+      <div class="field"><label>Father's Name</label><input id="f_father_name"></div>
+      <div class="field"><label>Father's Mobile</label><input id="f_father_mobile" inputmode="tel"></div>
+    </div>
+    <div class="field"><label>Father's E-Mail</label><input id="f_father_email" type="email"></div>
+    <div class="row2">
+      <div class="field"><label>Mother's Name</label><input id="f_mother_name"></div>
+      <div class="field"><label>Mother's Mobile</label><input id="f_mother_mobile" inputmode="tel"></div>
+    </div>
+    <div class="field"><label>Mother's Email</label><input id="f_mother_email" type="email"></div>
+    <div class="row2">
+      <div class="field"><label>College Name</label><input id="f_college_name"></div>
+      <div class="field"><label>Course Name</label><input id="f_course_name"></div>
+    </div>
+    <div class="row2">
+      <div class="field"><label>Year/Semester</label><input id="f_year_semester" placeholder="e.g. 2nd year / Sem 4"></div>
+      <div class="field"><label>Remarks (optional)</label><input id="f_remarks"></div>
+    </div>
+    <div class="field"><label>Amount in Words</label><input id="f_amount_in_words"></div>
+
+    <h2 style="margin-top:18px">Booking payment</h2>
+    <div class="card-sub">Paid at the office against the booking amount.</div>
+    <div class="row2">
+      <div class="field"><label>Mode</label>
+        <select id="f_payment_mode">
+          <option value="">— select —</option>
+          <option>RTGS</option><option>NEFT</option><option>IMPS</option>
+          <option>UPI</option><option>Cheque</option><option>Cash</option><option>Deposit</option>
+        </select>
+      </div>
+      <div class="field"><label>Payment Ref No.</label><input id="f_payment_ref_no"></div>
+    </div>
+    <div class="field"><label>Payment Date</label><input id="f_payment_date" type="date"></div>
+
+    <button class="btn btn-primary" type="submit" id="submitBtn">Submit admission form</button>
+  </form>
+
+  <!-- (d) documents -->
+  <div class="card">
+    <h2>Documents</h2>
+    <div class="card-sub">Upload a scan or photo — gallery or camera, your choice.</div>
+    <div class="row2">
+      <div class="field"><label>Category</label><select id="docCategory"></select></div>
+      <div class="field"><label>File</label><input type="file" id="docFile"></div>
+    </div>
+    <button class="btn btn-ghost" id="uploadBtn" style="width:100%">Upload document</button>
+    <div id="docList" style="margin-top:12px"></div>
+  </div>
+</div>
+<div class="toast-wrap" id="toastWrap"></div>
+
+<script>
+const FORM_FIELDS = ["admission_type","student_name","student_mobile","student_email","gender","state","city",
+  "father_name","father_mobile","father_email","mother_name","mother_mobile","mother_email",
+  "college_name","course_name","year_semester","remarks","amount_in_words",
+  "payment_mode","payment_ref_no","payment_date"];
+let ALLOTMENT = null;
+
+function esc(s){
+  return String(s ?? "").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&#39;").replace(/'/g,"&#39;");
+}
+function toast(msg, isErr=false){
+  const t = document.createElement("div");
+  t.className = "toast" + (isErr ? " err" : "");
+  t.textContent = msg;
+  document.getElementById("toastWrap").appendChild(t);
+  setTimeout(()=> t.remove(), 3500);
+}
+async function api(path, opts={}){
+  const res = await fetch(path, opts);
+  if(res.status === 401){ location.href = "/"; throw new Error("unauthorized"); }
+  const data = await res.json().catch(()=>({}));
+  if(!res.ok) throw new Error(data.detail || res.statusText);
+  return data;
+}
+function inr(n){ return "₹" + Number(n||0).toLocaleString("en-IN"); }
+
+const BANNER_TEXT = {
+  RESERVED: ["Allotment reserved", "Complete the admission form below and submit it for review."],
+  FORM_SUBMITTED: ["Form submitted", "Your admission form is under review by the admin."],
+  SENT_BACK: ["Sent back for correction", ""],
+  APPROVED: ["Admission approved", "Your bed is booked. Welcome!"],
+  CANCELLED: ["Allotment cancelled", "This allotment has been cancelled. Contact the office."],
+};
+
+function renderBanner(){
+  const b = document.getElementById("statusBanner");
+  const info = BANNER_TEXT[ALLOTMENT.status];
+  if(!info){ b.style.display = "none"; return; }
+  b.className = "banner " + ALLOTMENT.status;
+  b.style.display = "block";
+  let html = `<b>${info[0]}</b>${info[1]}`;
+  if(ALLOTMENT.status === "SENT_BACK" && ALLOTMENT.correction_note)
+    html = `<b>${info[0]}</b>Correction needed: ${esc(ALLOTMENT.correction_note)}<br>Fix the form below and resubmit.`;
+  b.innerHTML = html;
+}
+
+function renderSummary(){
+  const a = ALLOTMENT;
+  const rows = [
+    ["Ad Sl No", a.ad_sl_no], ["Admission No", a.admission_no],
+    ["Property Name", a.property_name], ["Room No.", a.room_number],
+    ["Bed No.", a.bed_label], ["Start Date", a.start_date],
+    ["End Date", a.end_date], ["Total Fees", inr(a.negotiated_total)],
+    ["Booking Amount", inr(a.booking_amount)],
+  ];
+  document.getElementById("summaryGrid").innerHTML = rows.map(([k,v])=>
+    `<div class="sum-item"><div class="k">${k}</div><div class="v">${esc(v ?? "—")}</div></div>`).join("");
+}
+
+function fillForm(){
+  const f = ALLOTMENT.form_data || {};
+  for(const key of FORM_FIELDS){
+    const input = document.getElementById("f_" + key);
+    if(!input) continue;
+    input.value = f[key] ?? "";
+  }
+  if(!f.amount_in_words && ALLOTMENT.suggested_amount_in_words)
+    document.getElementById("f_amount_in_words").value = ALLOTMENT.suggested_amount_in_words;
+  if(!f.student_name)
+    document.getElementById("f_student_name").value = ALLOTMENT.student_name || "";
+  if(!f.student_mobile)
+    document.getElementById("f_student_mobile").value = ALLOTMENT.student_phone || "";
+}
+
+function setFormEditable(editable){
+  for(const key of FORM_FIELDS){
+    const input = document.getElementById("f_" + key);
+    if(!input) continue;
+    if(input.tagName === "SELECT") input.disabled = !editable;
+    else input.readOnly = !editable;
+  }
+  document.getElementById("submitBtn").style.display = editable ? "" : "none";
+}
+
+async function loadAllotment(){
+  ALLOTMENT = await api("/my/allotment");
+  renderBanner();
+  renderSummary();
+  fillForm();
+  setFormEditable(ALLOTMENT.status === "RESERVED" || ALLOTMENT.status === "SENT_BACK");
+}
+
+document.getElementById("admissionForm").addEventListener("submit", async (e)=>{
+  e.preventDefault();
+  const body = {};
+  for(const key of FORM_FIELDS) body[key] = document.getElementById("f_" + key).value.trim();
+  try{
+    await api("/my/allotment/submit", { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(body) });
+    toast("Form submitted for review");
+    await loadAllotment();
+  }catch(err){ toast(err.message, true); }
+});
+
+async function loadCategories(){
+  const cats = await api("/document-categories");
+  document.getElementById("docCategory").innerHTML =
+    cats.map(c=>`<option value="${esc(c.label)}">${esc(c.label)}</option>`).join("");
+}
+
+async function loadDocuments(){
+  const docs = await api("/my/documents");
+  const wrap = document.getElementById("docList");
+  if(!docs.length){ wrap.innerHTML = `<div class="empty">No documents uploaded yet.</div>`; return; }
+  wrap.innerHTML = docs.map(d=>`
+    <div class="doc-row">
+      <div class="doc-name"><a href="/documents/${d.id}/file" target="_blank">${esc(d.original_name || "document")}</a></div>
+      <div class="doc-cat">${esc(d.category)}</div>
+      <span class="badge ${d.status}">${d.status}</span>
+      ${d.review_note ? `<div class="doc-note">${esc(d.review_note)}</div>` : ""}
+    </div>`).join("");
+}
+
+document.getElementById("uploadBtn").addEventListener("click", async ()=>{
+  const fileInput = document.getElementById("docFile");
+  const category = document.getElementById("docCategory").value;
+  if(!fileInput.files.length){ toast("Choose a file first", true); return; }
+  const fd = new FormData();
+  fd.append("file", fileInput.files[0]);
+  fd.append("category", category);
+  if(ALLOTMENT) fd.append("allotment_id", ALLOTMENT.id);
+  try{
+    await api("/documents/upload", { method:"POST", body: fd });
+    toast("Document uploaded");
+    fileInput.value = "";
+    await loadDocuments();
+  }catch(err){ toast(err.message, true); }
+});
+
+document.getElementById("homeBtn").addEventListener("click", ()=>{ location.href = "/"; });
+
+(async function boot(){
+  try{
+    const me = await api("/auth/me");
+    document.getElementById("avatar").textContent = (me.user.name||"?").trim().slice(0,2).toUpperCase();
+    document.getElementById("helloName").textContent = me.user.name;
+    const bits = [];
+    if(me.organization) bits.push(me.organization.name);
+    if(me.property) bits.push(me.property.name);
+    document.getElementById("helloSub").textContent = bits.join(" · ");
+    await loadAllotment();
+    await loadCategories();
+    await loadDocuments();
+  }catch(err){ toast(err.message, true); }
+})();
+</script>
+</body>
+</html>

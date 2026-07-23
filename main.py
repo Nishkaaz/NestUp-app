@@ -1,4 +1,4 @@
-from fastapi import FastAPI, Depends, File, UploadFile, Request, Response, HTTPException
+from fastapi import FastAPI, Depends, File, Form, UploadFile, Request, Response, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, RedirectResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
@@ -8,7 +8,8 @@ from database import engine, SessionLocal
 from models import (Base, Ticket, Technician, Notification, Student, AttendanceRecord,
                     Organization, Property, Warden, Staff, TaskTemplate, TaskInstance,
                     TaskSubitem, TaskPhoto, StaffAttendance, BuildingSettings, EscalationLog,
-                    AppUser, AuthSession, Room, Bed, FeeRecord)
+                    AppUser, AuthSession, Room, Bed, FeeRecord,
+                    Allotment, AllotmentAudit, Document, DocumentCategory)
 from llm_extractor import extract_complaint_details, analyze_feedback
 from notifications import send_notification
 from datetime import datetime, date, timedelta
@@ -32,6 +33,7 @@ ensure_column("task_photos", "flag", "flag VARCHAR DEFAULT 'ok'")
 ensure_column("students", "active", "active VARCHAR DEFAULT 'active'")
 ensure_column("technicians", "active", "active VARCHAR DEFAULT 'active'")
 ensure_column("wardens", "active", "active VARCHAR DEFAULT 'active'")
+ensure_column("app_users", "allotment_id", "allotment_id INTEGER")
 
 
 def backfill_beds(db):
@@ -91,6 +93,25 @@ with SessionLocal() as _db:
 
 UPLOAD_DIR = os.path.join("uploads", "task_photos")
 os.makedirs(UPLOAD_DIR, exist_ok=True)
+
+DOC_UPLOAD_DIR = os.path.join("uploads", "documents")
+os.makedirs(DOC_UPLOAD_DIR, exist_ok=True)
+DOC_MAX_BYTES = 10 * 1024 * 1024  # 10 MB
+
+DEFAULT_DOCUMENT_CATEGORIES = ["ID Proof", "Passport Photo", "College ID / Bonafide", "Guardian ID"]
+
+
+def seed_document_categories(db):
+    """Idempotent: every org gets the default document categories if it has none."""
+    for org in db.query(Organization).all():
+        if not db.query(DocumentCategory).filter(DocumentCategory.organization_id == org.id).first():
+            for label in DEFAULT_DOCUMENT_CATEGORIES:
+                db.add(DocumentCategory(organization_id=org.id, label=label))
+    db.commit()
+
+
+with SessionLocal() as _db:
+    seed_document_categories(_db)
 
 app = FastAPI()
 
@@ -194,6 +215,61 @@ class WardenUpdate(BaseModel):
     phone: str | None = None
     property_id: int | None = None
     active: str | None = None
+
+class InstallmentIn(BaseModel):
+    amount: int
+    due_date: str  # "YYYY-MM-DD"
+
+class AllotmentCreate(BaseModel):
+    property_id: int
+    room_id: int
+    bed_id: int
+    student_name: str
+    student_phone: str | None = None
+    negotiated_total: int
+    booking_amount: int
+    start_date: str
+    end_date: str
+    installments: list[InstallmentIn] = []
+    ground_staff_id: int | None = None
+
+PAYMENT_MODES = ("RTGS", "NEFT", "IMPS", "UPI", "Cheque", "Cash", "Deposit")
+
+class AdmissionFormSubmit(BaseModel):
+    admission_type: str  # New | Renewal
+    student_name: str
+    student_mobile: str
+    student_email: str
+    gender: str
+    state: str
+    city: str
+    father_name: str
+    father_mobile: str
+    father_email: str
+    mother_name: str
+    mother_mobile: str
+    mother_email: str
+    college_name: str
+    course_name: str
+    year_semester: str
+    remarks: str | None = None
+    amount_in_words: str
+    payment_mode: str
+    payment_ref_no: str | None = None
+    payment_date: str
+
+class SendBackInput(BaseModel):
+    note: str
+
+class CancelInput(BaseModel):
+    note: str | None = None
+
+class DocumentCategoryCreate(BaseModel):
+    label: str
+
+class DocumentReview(BaseModel):
+    status: str  # VERIFIED | REJECTED
+    note: str | None = None
 
 
 # ================= HELPERS =================
@@ -959,6 +1035,13 @@ def compute_modules(user: AppUser, db: Session) -> list:
         modules += ["roll-call", "late-arrivals", "records"]
     if "management" in roles:
         modules += ["exceptions"]
+    if "intern" in roles:
+        # interns may create allotments and nothing else
+        modules += ["allotment-create"]
+    if "applicant" in roles or user.allotment_id:
+        # staged applicants (and approved students, who keep the link) reach their
+        # admission form / documents page
+        modules += ["admission"]
     return modules
 
 
@@ -995,7 +1078,7 @@ def room_payload(room: Room, db: Session) -> dict:
 
 @app.get("/rooms")
 def list_rooms(property_id: int, db: Session = Depends(get_db),
-               user: AppUser = Depends(require_modules("admin"))):
+               user: AppUser = Depends(require_modules("admin", "allotment-create"))):
     rooms = db.query(Room).filter(Room.property_id == property_id).order_by(Room.room_number).all()
     return [room_payload(r, db) for r in rooms]
 
@@ -1085,10 +1168,23 @@ def update_bed_status(bed_id: int, update: BedStatusUpdate, db: Session = Depend
     status = update.status.upper()
     if status == "OCCUPIED":
         raise HTTPException(status_code=400, detail="Assign a student to occupy a bed")
-    if status not in ("AVAILABLE", "BLOCKED"):
-        raise HTTPException(status_code=400, detail="Status must be AVAILABLE or BLOCKED")
-    if bed.status == "OCCUPIED":
-        raise HTTPException(status_code=400, detail="Bed is occupied — vacate it first")
+    if status not in ("AVAILABLE", "BLOCKED", "CLEANING"):
+        raise HTTPException(status_code=400, detail="Status must be AVAILABLE, BLOCKED or CLEANING")
+    if bed.status in ("RESERVED", "BOOKED"):
+        raise HTTPException(status_code=400, detail="Bed is held by an allotment — cancel the allotment instead")
+    # manual housekeeping transitions: AVAILABLE<->BLOCKED, OCCUPIED->CLEANING, CLEANING->AVAILABLE
+    allowed = {
+        "AVAILABLE": ("AVAILABLE", "BLOCKED"),
+        "BLOCKED": ("AVAILABLE", "BLOCKED"),
+        "OCCUPIED": ("CLEANING",),
+        "CLEANING": ("AVAILABLE", "CLEANING"),
+    }
+    if status not in allowed.get(bed.status, ()):
+        if bed.status == "OCCUPIED":
+            raise HTTPException(status_code=400, detail="Bed is occupied — vacate it first")
+        raise HTTPException(status_code=400, detail=f"Cannot move bed from {bed.status} to {status}")
+    if bed.status == "CLEANING" and status == "AVAILABLE":
+        bed.student_id = None  # cleaned and ready — drop the previous occupant link
     bed.status = status
     db.commit()
     return {"id": bed.id, "label": bed.label, "status": bed.status, "student_id": bed.student_id}
@@ -1127,6 +1223,402 @@ def vacate_bed(bed_id: int, db: Session = Depends(get_db),
     bed.student_id = None
     db.commit()
     return {"message": f"Bed {bed.label} vacated"}
+
+
+# ================= PHASE 6A: ALLOTMENTS & ADMISSIONS =================
+
+WORDS_ONES = ["", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine",
+              "Ten", "Eleven", "Twelve", "Thirteen", "Fourteen", "Fifteen", "Sixteen",
+              "Seventeen", "Eighteen", "Nineteen"]
+WORDS_TENS = ["", "", "Twenty", "Thirty", "Forty", "Fifty", "Sixty", "Seventy", "Eighty", "Ninety"]
+
+
+def _words_below_100(n: int) -> str:
+    if n < 20:
+        return WORDS_ONES[n]
+    return (WORDS_TENS[n // 10] + " " + WORDS_ONES[n % 10]).strip()
+
+
+def _words_below_1000(n: int) -> str:
+    if n < 100:
+        return _words_below_100(n)
+    rem = n % 100
+    out = WORDS_ONES[n // 100] + " Hundred"
+    if rem:
+        out += " " + _words_below_100(rem)
+    return out
+
+
+def amount_in_words(amount: int) -> str:
+    """₹ integer to Indian-English words, e.g. 12000 -> "Rupees Twelve Thousand Only"."""
+    n = int(amount or 0)
+    if n <= 0:
+        return "Rupees Zero Only"
+    parts = []
+    for divisor, name in ((10_000_000, "Crore"), (100_000, "Lakh"), (1000, "Thousand")):
+        chunk, n = divmod(n, divisor)
+        if chunk:
+            parts.append(_words_below_1000(chunk) + " " + name)
+    if n:
+        parts.append(_words_below_1000(n))
+    return "Rupees " + " ".join(parts) + " Only"
+
+
+def write_allotment_audit(db, allotment_id: int, action: str, user: AppUser, note: str | None = None):
+    db.add(AllotmentAudit(allotment_id=allotment_id, action=action,
+                          actor_id=user.id if user else None,
+                          actor_name=user.name if user else None, note=note))
+
+
+def allotment_payload(a: Allotment, db: Session, with_audit: bool = False) -> dict:
+    prop = db.query(Property).filter(Property.id == a.property_id).first()
+    room = db.query(Room).filter(Room.id == a.room_id).first()
+    bed = db.query(Bed).filter(Bed.id == a.bed_id).first()
+    ground = db.query(Staff).filter(Staff.id == a.ground_staff_id).first() if a.ground_staff_id else None
+    creator = db.query(AppUser).filter(AppUser.id == a.created_by).first()
+    approver = db.query(AppUser).filter(AppUser.id == a.approved_by).first() if a.approved_by else None
+    verifier = db.query(AppUser).filter(AppUser.id == a.payment_verified_by).first() if a.payment_verified_by else None
+    data = {
+        "id": a.id, "organization_id": a.organization_id, "property_id": a.property_id,
+        "room_id": a.room_id, "bed_id": a.bed_id,
+        "student_name": a.student_name, "student_phone": a.student_phone,
+        "negotiated_total": a.negotiated_total, "booking_amount": a.booking_amount,
+        "start_date": a.start_date, "end_date": a.end_date,
+        "installments": json.loads(a.installments or "[]"),
+        "ad_sl_no": a.ad_sl_no, "admission_no": a.admission_no,
+        "ground_staff_id": a.ground_staff_id, "ground_staff_name": ground.name if ground else None,
+        "status": a.status, "correction_note": a.correction_note,
+        "created_by": a.created_by, "created_by_name": creator.name if creator else None,
+        "created_at": a.created_at.isoformat() if a.created_at else None,
+        "approved_by": a.approved_by, "approved_by_name": approver.name if approver else None,
+        "approved_at": a.approved_at.isoformat() if a.approved_at else None,
+        "payment_verified_by": a.payment_verified_by,
+        "payment_verified_by_name": verifier.name if verifier else None,
+        "payment_verified_at": a.payment_verified_at.isoformat() if a.payment_verified_at else None,
+        "app_user_id": a.app_user_id, "student_id": a.student_id,
+        "property_name": prop.name if prop else None,
+        "room_number": room.room_number if room else None,
+        "bed_label": bed.label if bed else None,
+        "form_data": json.loads(a.form_data) if a.form_data else None,
+    }
+    if with_audit:
+        rows = db.query(AllotmentAudit).filter(AllotmentAudit.allotment_id == a.id).order_by(AllotmentAudit.id).all()
+        data["audit"] = [{"id": r.id, "action": r.action, "actor_id": r.actor_id,
+                          "actor_name": r.actor_name, "note": r.note,
+                          "created_at": r.created_at.isoformat() if r.created_at else None} for r in rows]
+    return data
+
+
+def get_org_allotment(allotment_id: int, user: AppUser, db: Session) -> Allotment:
+    a = db.query(Allotment).filter(Allotment.id == allotment_id).first()
+    if not a:
+        raise HTTPException(status_code=404, detail="Allotment not found")
+    if a.organization_id != user.organization_id:
+        raise HTTPException(status_code=403, detail="Forbidden")
+    return a
+
+
+@app.post("/allotments")
+def create_allotment(data: AllotmentCreate, db: Session = Depends(get_db),
+                     user: AppUser = Depends(require_modules("admin", "allotment-create"))):
+    """Admin/intern reserves a bed for a negotiated admission; creates the staged applicant login."""
+    prop = db.query(Property).filter(Property.id == data.property_id).first()
+    if not prop or prop.organization_id != user.organization_id:
+        raise HTTPException(status_code=400, detail="Building not found in your organization")
+    room = db.query(Room).filter(Room.id == data.room_id, Room.property_id == prop.id).first()
+    if not room:
+        raise HTTPException(status_code=400, detail="Room not found in this building")
+    bed = db.query(Bed).filter(Bed.id == data.bed_id, Bed.room_id == room.id).first()
+    if not bed:
+        raise HTTPException(status_code=400, detail="Bed not found in this room")
+    if bed.status != "AVAILABLE":
+        raise HTTPException(status_code=400, detail=f"Bed {bed.label} is {bed.status} — only AVAILABLE beds can be allotted")
+    if data.ground_staff_id is not None:
+        ground = db.query(Staff).filter(Staff.id == data.ground_staff_id,
+                                        Staff.organization_id == user.organization_id).first()
+        if not ground:
+            raise HTTPException(status_code=400, detail="Ground staff not found in your organization")
+    last = db.query(Allotment).filter(Allotment.organization_id == user.organization_id)\
+        .order_by(Allotment.ad_sl_no.desc()).first()
+    ad_sl_no = (last.ad_sl_no if last else 0) + 1
+    a = Allotment(
+        organization_id=user.organization_id, property_id=prop.id, room_id=room.id, bed_id=bed.id,
+        student_name=data.student_name.strip(), student_phone=data.student_phone,
+        negotiated_total=data.negotiated_total, booking_amount=data.booking_amount,
+        start_date=data.start_date, end_date=data.end_date,
+        installments=json.dumps([i.dict() for i in data.installments]),
+        ad_sl_no=ad_sl_no, admission_no=f"ADM-{user.organization_id}-{ad_sl_no:04d}",
+        ground_staff_id=data.ground_staff_id, status="RESERVED", created_by=user.id,
+    )
+    db.add(a)
+    db.commit()
+    db.refresh(a)
+    bed.status = "RESERVED"
+    credentials = create_login(db, name=data.student_name, role="applicant",
+                               link_field="allotment_id", link_id=a.id,
+                               property_id=prop.id, organization_id=user.organization_id)
+    applicant = db.query(AppUser).filter(AppUser.allotment_id == a.id).first()
+    a.app_user_id = applicant.id if applicant else None
+    write_allotment_audit(db, a.id, "created", user)
+    db.commit()
+    return {**allotment_payload(a, db), "credentials": credentials}
+
+
+@app.get("/allotments")
+def list_allotments(property_id: int | None = None, status: str | None = None,
+                    db: Session = Depends(get_db),
+                    user: AppUser = Depends(require_modules("admin", "allotment-create", "exceptions"))):
+    query = db.query(Allotment).filter(Allotment.organization_id == user.organization_id)
+    if property_id is not None:
+        query = query.filter(Allotment.property_id == property_id)
+    if status:
+        query = query.filter(Allotment.status == status.upper())
+    return [allotment_payload(a, db) for a in query.order_by(Allotment.id.desc()).all()]
+
+
+@app.get("/allotments/{allotment_id}")
+def get_allotment(allotment_id: int, db: Session = Depends(get_db),
+                  user: AppUser = Depends(require_user)):
+    a = db.query(Allotment).filter(Allotment.id == allotment_id).first()
+    if not a:
+        raise HTTPException(status_code=404, detail="Allotment not found")
+    roles = user_roles(user, db)
+    is_staff_side = bool(roles & {"admin", "management", "intern"}) and a.organization_id == user.organization_id
+    is_applicant = a.app_user_id == user.id or user.allotment_id == a.id
+    if not (is_staff_side or is_applicant):
+        raise HTTPException(status_code=403, detail="Forbidden")
+    return allotment_payload(a, db, with_audit=True)
+
+
+@app.get("/my/allotment")
+def my_allotment(db: Session = Depends(get_db),
+                 user: AppUser = Depends(require_modules("admission"))):
+    a = db.query(Allotment).filter(Allotment.id == user.allotment_id).first()
+    if not a:
+        raise HTTPException(status_code=404, detail="No allotment linked to this login")
+    data = allotment_payload(a, db)
+    if not a.form_data:
+        data["suggested_amount_in_words"] = amount_in_words(a.negotiated_total)
+    return data
+
+
+@app.post("/my/allotment/submit")
+def submit_admission_form(form: AdmissionFormSubmit, db: Session = Depends(get_db),
+                          user: AppUser = Depends(require_modules("admission"))):
+    a = db.query(Allotment).filter(Allotment.id == user.allotment_id).first()
+    if not a:
+        raise HTTPException(status_code=404, detail="No allotment linked to this login")
+    if a.status not in ("RESERVED", "SENT_BACK"):
+        raise HTTPException(status_code=400, detail=f"Form cannot be submitted in status {a.status}")
+    if form.admission_type not in ("New", "Renewal"):
+        raise HTTPException(status_code=400, detail="Admission type must be New or Renewal")
+    if form.payment_mode not in PAYMENT_MODES:
+        raise HTTPException(status_code=400, detail=f"Payment mode must be one of {', '.join(PAYMENT_MODES)}")
+    for field_name, value in form.dict().items():
+        if field_name in ("remarks", "payment_ref_no"):
+            continue
+        if value is None or not str(value).strip():
+            raise HTTPException(status_code=400, detail=f"{field_name.replace('_', ' ')} is required")
+    a.form_data = json.dumps(form.dict())
+    a.status = "FORM_SUBMITTED"
+    write_allotment_audit(db, a.id, "submitted", user)
+    db.commit()
+    return allotment_payload(a, db)
+
+
+@app.post("/allotments/{allotment_id}/approve")
+def approve_allotment(allotment_id: int, db: Session = Depends(get_db),
+                      user: AppUser = Depends(require_modules("admin"))):
+    a = get_org_allotment(allotment_id, user, db)
+    if a.status != "FORM_SUBMITTED":
+        raise HTTPException(status_code=400, detail="Only a submitted form can be approved")
+    room = db.query(Room).filter(Room.id == a.room_id).first()
+    bed = db.query(Bed).filter(Bed.id == a.bed_id).first()
+    form = json.loads(a.form_data) if a.form_data else {}
+    student = Student(property_id=a.property_id,
+                      name=(form.get("student_name") or a.student_name).strip(),
+                      room_number=room.room_number if room else "")
+    db.add(student)
+    db.flush()
+    if bed:
+        bed.status = "BOOKED"
+        bed.student_id = student.id
+    a.student_id = student.id
+    a.status = "APPROVED"
+    a.approved_by = user.id
+    a.approved_at = datetime.utcnow()
+    applicant = db.query(AppUser).filter(AppUser.id == a.app_user_id).first()
+    if applicant:
+        applicant.roles = "student"
+        applicant.student_id = student.id  # allotment_id stays, so the admission page remains reachable
+    write_allotment_audit(db, a.id, "approved", user)
+    db.commit()
+    return allotment_payload(a, db)
+
+
+@app.post("/allotments/{allotment_id}/send-back")
+def send_back_allotment(allotment_id: int, data: SendBackInput, db: Session = Depends(get_db),
+                        user: AppUser = Depends(require_modules("admin"))):
+    a = get_org_allotment(allotment_id, user, db)
+    if a.status != "FORM_SUBMITTED":
+        raise HTTPException(status_code=400, detail="Only a submitted form can be sent back")
+    a.status = "SENT_BACK"
+    a.correction_note = data.note
+    write_allotment_audit(db, a.id, "sent_back", user, note=data.note)
+    db.commit()
+    return allotment_payload(a, db)
+
+
+@app.post("/allotments/{allotment_id}/cancel")
+def cancel_allotment(allotment_id: int, data: CancelInput, db: Session = Depends(get_db),
+                     user: AppUser = Depends(require_modules("admin"))):
+    a = get_org_allotment(allotment_id, user, db)
+    if a.status == "CANCELLED":
+        raise HTTPException(status_code=400, detail="Allotment is already cancelled")
+    was_approved = a.status == "APPROVED"
+    bed = db.query(Bed).filter(Bed.id == a.bed_id).first()
+    if bed and bed.status in ("RESERVED", "BOOKED"):
+        bed.status = "AVAILABLE"
+        bed.student_id = None
+    a.status = "CANCELLED"
+    if was_approved:
+        # approved booking cancelled before check-in: keep the student record but deactivate it
+        student = db.query(Student).filter(Student.id == a.student_id).first()
+        if student:
+            student.active = "inactive"
+    applicant = db.query(AppUser).filter(AppUser.id == a.app_user_id).first()
+    if applicant:
+        applicant.active = "inactive"
+    write_allotment_audit(db, a.id, "cancelled", user, note=data.note)
+    db.commit()
+    return allotment_payload(a, db)
+
+
+@app.post("/allotments/{allotment_id}/verify-payment")
+def verify_allotment_payment(allotment_id: int, db: Session = Depends(get_db),
+                             user: AppUser = Depends(require_modules("admin", "exceptions"))):
+    a = get_org_allotment(allotment_id, user, db)
+    a.payment_verified_by = user.id
+    a.payment_verified_at = datetime.utcnow()
+    write_allotment_audit(db, a.id, "payment_verified", user)
+    db.commit()
+    return allotment_payload(a, db)
+
+
+# ================= PHASE 6A: DOCUMENTS =================
+
+@app.get("/document-categories")
+def list_document_categories(db: Session = Depends(get_db), user: AppUser = Depends(require_user)):
+    return db.query(DocumentCategory).filter(DocumentCategory.organization_id == user.organization_id).all()
+
+
+@app.post("/document-categories")
+def create_document_category(data: DocumentCategoryCreate, db: Session = Depends(get_db),
+                             user: AppUser = Depends(require_modules("admin"))):
+    cat = DocumentCategory(organization_id=user.organization_id, label=data.label.strip())
+    db.add(cat)
+    db.commit()
+    db.refresh(cat)
+    return cat
+
+
+@app.delete("/document-categories/{category_id}")
+def delete_document_category(category_id: int, db: Session = Depends(get_db),
+                             user: AppUser = Depends(require_modules("admin"))):
+    cat = db.query(DocumentCategory).filter(DocumentCategory.id == category_id,
+                                            DocumentCategory.organization_id == user.organization_id).first()
+    if not cat:
+        raise HTTPException(status_code=404, detail="Category not found")
+    db.delete(cat)
+    db.commit()
+    return {"message": f"Category {category_id} deleted"}
+
+
+def document_payload(doc: Document) -> dict:
+    return {c.name: (v.isoformat() if isinstance(v, datetime) else v)
+            for c in doc.__table__.columns for v in [getattr(doc, c.name)]}
+
+
+@app.post("/documents/upload")
+async def upload_document(file: UploadFile = File(...), category: str = Form(...),
+                          allotment_id: int | None = Form(None),
+                          db: Session = Depends(get_db), user: AppUser = Depends(require_user)):
+    contents = await file.read()
+    if len(contents) > DOC_MAX_BYTES:
+        raise HTTPException(status_code=400, detail="File too large (max 10 MB)")
+    ext = os.path.splitext(file.filename or "")[1].lower() or ".bin"
+    filename = f"doc_{uuid.uuid4().hex}{ext}"
+    with open(os.path.join(DOC_UPLOAD_DIR, filename), "wb") as f:
+        f.write(contents)
+    doc = Document(organization_id=user.organization_id, owner_user_id=user.id,
+                   allotment_id=allotment_id if allotment_id is not None else user.allotment_id,
+                   student_id=user.student_id, category=category.strip(),
+                   file_path=f"uploads/documents/{filename}", original_name=file.filename)
+    db.add(doc)
+    db.commit()
+    db.refresh(doc)
+    return document_payload(doc)
+
+
+@app.get("/my/documents")
+def my_documents(db: Session = Depends(get_db), user: AppUser = Depends(require_user)):
+    docs = db.query(Document).filter(Document.owner_user_id == user.id).order_by(Document.id.desc()).all()
+    return [document_payload(d) for d in docs]
+
+
+@app.get("/documents")
+def list_documents(owner_user_id: int | None = None, allotment_id: int | None = None,
+                   db: Session = Depends(get_db),
+                   user: AppUser = Depends(require_modules("admin", "exceptions"))):
+    """Admin/management only — strictly scoped to their own organization."""
+    if owner_user_id is not None:
+        owner = db.query(AppUser).filter(AppUser.id == owner_user_id).first()
+        if not owner or owner.organization_id != user.organization_id:
+            raise HTTPException(status_code=403, detail="Forbidden")
+    if allotment_id is not None:
+        allot = db.query(Allotment).filter(Allotment.id == allotment_id).first()
+        if not allot or allot.organization_id != user.organization_id:
+            raise HTTPException(status_code=403, detail="Forbidden")
+    query = db.query(Document).filter(Document.organization_id == user.organization_id)
+    if owner_user_id is not None:
+        query = query.filter(Document.owner_user_id == owner_user_id)
+    if allotment_id is not None:
+        query = query.filter(Document.allotment_id == allotment_id)
+    return [document_payload(d) for d in query.order_by(Document.id.desc()).all()]
+
+
+@app.get("/documents/{document_id}/file")
+def get_document_file(document_id: int, db: Session = Depends(get_db),
+                      user: AppUser = Depends(require_user)):
+    """Serves a document only to its owner or admin/management of the document's org."""
+    doc = db.query(Document).filter(Document.id == document_id).first()
+    if not doc:
+        raise HTTPException(status_code=404, detail="Document not found")
+    roles = user_roles(user, db)
+    is_owner = doc.owner_user_id == user.id
+    is_org_reviewer = bool(roles & {"admin", "management"}) and doc.organization_id == user.organization_id
+    if not (is_owner or is_org_reviewer):
+        raise HTTPException(status_code=403, detail="Forbidden")
+    if not os.path.exists(doc.file_path):
+        raise HTTPException(status_code=404, detail="File missing on disk")
+    return FileResponse(doc.file_path, filename=doc.original_name or os.path.basename(doc.file_path))
+
+
+@app.post("/documents/{document_id}/review")
+def review_document(document_id: int, data: DocumentReview, db: Session = Depends(get_db),
+                    user: AppUser = Depends(require_modules("admin", "exceptions"))):
+    doc = db.query(Document).filter(Document.id == document_id).first()
+    if not doc or doc.organization_id != user.organization_id:
+        raise HTTPException(status_code=404, detail="Document not found")
+    status = data.status.upper()
+    if status not in ("VERIFIED", "REJECTED"):
+        raise HTTPException(status_code=400, detail="Status must be VERIFIED or REJECTED")
+    doc.status = status
+    doc.review_note = data.note
+    doc.reviewed_by = user.id
+    doc.reviewed_at = datetime.utcnow()
+    db.commit()
+    return document_payload(doc)
 
 
 # ---- Staff ----
@@ -1615,6 +2107,16 @@ def page_management(request: Request, db: Session = Depends(get_db)):
     if "exceptions" not in compute_modules(user, db):
         return PlainTextResponse("403 — you don't have access to this module", status_code=403)
     return FileResponse("management.html", headers=NO_CACHE)
+
+
+@app.get("/app/admission")
+def page_admission(request: Request, db: Session = Depends(get_db)):
+    user = get_session_user(request, db)
+    if not user:
+        return RedirectResponse("/")
+    if "admission" not in compute_modules(user, db):
+        return PlainTextResponse("403 — you don't have access to this module", status_code=403)
+    return FileResponse("admission.html", headers=NO_CACHE)
 
 
 # ================= PHASE 4: ADMIN TABS + REPORTS =================

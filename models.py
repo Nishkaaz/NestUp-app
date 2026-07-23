@@ -209,7 +209,8 @@ class Bed(Base):
     id = Column(Integer, primary_key=True, index=True)
     room_id = Column(Integer, nullable=False, index=True)
     label = Column(String, nullable=False)  # "A", "B", "C"...
-    status = Column(String, default="AVAILABLE")  # AVAILABLE | OCCUPIED | BLOCKED
+    # lifecycle: AVAILABLE -> RESERVED -> BOOKED -> OCCUPIED -> CLEANING -> AVAILABLE, plus BLOCKED
+    status = Column(String, default="AVAILABLE")  # AVAILABLE | RESERVED | BOOKED | OCCUPIED | CLEANING | BLOCKED
     student_id = Column(Integer, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
 
@@ -236,11 +237,12 @@ class AppUser(Base):
     username = Column(String, nullable=False, unique=True)
     pin_hash = Column(String, nullable=False)
     name = Column(String, nullable=False)
-    roles = Column(String, default="")  # comma-separated: student,staff,technician,warden,management,admin
+    roles = Column(String, default="")  # comma-separated: student,staff,technician,warden,management,admin,applicant,intern
     student_id = Column(Integer, nullable=True)
     technician_id = Column(Integer, nullable=True)
     warden_id = Column(Integer, nullable=True)
     staff_id = Column(Integer, nullable=True)
+    allotment_id = Column(Integer, nullable=True)  # staged applicant login -> allotments.id
     property_id = Column(Integer, nullable=True)
     organization_id = Column(Integer, nullable=True)
     active = Column(String, default="active")
@@ -253,3 +255,70 @@ class AuthSession(Base):
     user_id = Column(Integer, nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow)
     expires_at = Column(DateTime, nullable=False)
+
+
+# ================= PHASE 6A: ALLOTMENTS, ADMISSIONS & DOCUMENTS =================
+
+class Allotment(Base):
+    __tablename__ = "allotments"
+    id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(Integer, nullable=False)
+    property_id = Column(Integer, nullable=False)
+    room_id = Column(Integer, nullable=False)
+    bed_id = Column(Integer, nullable=False)
+    student_name = Column(String, nullable=False)
+    student_phone = Column(String, nullable=True)
+    negotiated_total = Column(Integer, nullable=False)  # in rupees, per-student negotiated price
+    booking_amount = Column(Integer, nullable=False)  # in rupees
+    start_date = Column(String, nullable=False)  # ISO date
+    end_date = Column(String, nullable=False)  # ISO date
+    installments = Column(String, default="[]")  # JSON list [{"amount": N, "due_date": "YYYY-MM-DD"}]
+    ad_sl_no = Column(Integer, nullable=False)  # sequential serial per org
+    admission_no = Column(String, nullable=False, unique=True)  # e.g. "ADM-1-0007"
+    ground_staff_id = Column(Integer, nullable=True)  # staff.id handling the admission
+    status = Column(String, default="RESERVED")  # RESERVED | FORM_SUBMITTED | SENT_BACK | APPROVED | CANCELLED
+    form_data = Column(String, nullable=True)  # JSON of the student-filled admission form
+    correction_note = Column(String, nullable=True)
+    created_by = Column(Integer, nullable=False)  # app_users.id of whoever created the allotment
+    created_at = Column(DateTime, default=datetime.utcnow)
+    approved_by = Column(Integer, nullable=True)
+    approved_at = Column(DateTime, nullable=True)
+    payment_verified_by = Column(Integer, nullable=True)
+    payment_verified_at = Column(DateTime, nullable=True)
+    app_user_id = Column(Integer, nullable=True)  # staged applicant login
+    student_id = Column(Integer, nullable=True)  # set on approval
+
+
+class AllotmentAudit(Base):
+    __tablename__ = "allotment_audit"
+    id = Column(Integer, primary_key=True, index=True)
+    allotment_id = Column(Integer, nullable=False, index=True)
+    action = Column(String, nullable=False)  # created | submitted | approved | sent_back | cancelled | payment_verified
+    actor_id = Column(Integer, nullable=True)
+    actor_name = Column(String, nullable=True)
+    note = Column(String, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class Document(Base):
+    __tablename__ = "documents"
+    id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(Integer, nullable=False)
+    owner_user_id = Column(Integer, nullable=False)  # app_users.id of the uploader
+    allotment_id = Column(Integer, nullable=True)
+    student_id = Column(Integer, nullable=True)
+    category = Column(String, nullable=False)
+    file_path = Column(String, nullable=False)
+    original_name = Column(String, nullable=True)
+    status = Column(String, default="PENDING")  # PENDING | VERIFIED | REJECTED
+    review_note = Column(String, nullable=True)
+    reviewed_by = Column(Integer, nullable=True)
+    reviewed_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class DocumentCategory(Base):
+    __tablename__ = "document_categories"
+    id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(Integer, nullable=False)
+    label = Column(String, nullable=False)

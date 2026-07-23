@@ -73,9 +73,13 @@
   .bed-avail{ border-color:var(--green); background:var(--green-dim); }
   .bed-occ{ border-color:var(--line); background:var(--surface-2); color:var(--text-dim); }
   .bed-blocked{ border-color:var(--amber); background:var(--amber-dim); color:var(--amber); }
+  .bed-reserved{ border-color:var(--violet); background:var(--violet-dim); color:var(--violet); }
+  .bed-booked{ border-color:var(--amber); background:var(--amber-dim); color:var(--amber); }
+  .bed-cleaning{ border-color:var(--accent); background:var(--accent-dim); color:var(--accent); }
   .bed b{ display:block; font-size:13px; margin-bottom:2px; }
   .bed-avail b{ color:var(--green); }
   .bed-blocked b{ color:var(--amber); }
+  .bed-reserved b{ color:var(--violet); }
 </style>
 </head>
 <body>
@@ -260,8 +264,8 @@ async function loadVacancy(){
           <div class="room-block">
             <div class="room-title">Room ${rm.room} <span>floor ${rm.floor} · ${rm.room_type} · ${rm.occupied}/${rm.capacity} occupied</span></div>
             <div class="beds">${rm.beds.map(bd=>`
-              <div class="bed ${bd.status === "AVAILABLE" ? "bed-avail" : bd.status === "BLOCKED" ? "bed-blocked" : "bed-occ"}">
-                <b>Bed ${bd.bed}</b>${bd.status === "AVAILABLE" ? "Empty" : bd.status === "BLOCKED" ? "Blocked" : bd.occupant}
+              <div class="bed ${bd.status === "AVAILABLE" ? "bed-avail" : bd.status === "BLOCKED" ? "bed-blocked" : bd.status === "RESERVED" ? "bed-reserved" : bd.status === "BOOKED" ? "bed-booked" : bd.status === "CLEANING" ? "bed-cleaning" : "bed-occ"}">
+                <b>Bed ${bd.bed}</b>${bd.status === "AVAILABLE" ? "Empty" : bd.status === "OCCUPIED" ? bd.occupant : bd.status.charAt(0) + bd.status.slice(1).toLowerCase()}
               </div>`).join("")}</div>
           </div>`).join("") : `<div class="empty">No rooms recorded for this building yet.</div>`}
       </div>

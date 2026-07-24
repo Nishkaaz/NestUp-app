@@ -1048,16 +1048,9 @@ def compute_modules(user: AppUser, db: Session) -> list:
         return ["ov-attendance", "ov-maintenance", "ov-fees", "ov-housekeeping",
                 "ov-vacancy", "admin"]
     modules = []
-    if "student" in roles:
-        if user.allotment_id:
-            # allotment-based student: attendance/complaints unlock only after check-in
-            # (their bed is OCCUPIED); before that they only see admission + fees
-            bed_occupied = user.student_id and db.query(Bed).filter(
-                Bed.student_id == user.student_id, Bed.status == "OCCUPIED").first()
-            if bed_occupied:
-                modules += ["my-complaints", "my-attendance"]
-        else:
-            modules += ["my-complaints", "my-attendance"]
+    if "student" in roles and not user.allotment_id:
+        # legacy student (no allotment): complaints + attendance, unchanged
+        modules += ["my-complaints", "my-attendance"]
     if "technician" in roles:
         modules += ["ticket-inbox"]
     if "staff" in roles:
@@ -1069,13 +1062,17 @@ def compute_modules(user: AppUser, db: Session) -> list:
     if "intern" in roles:
         # interns may create allotments and nothing else
         modules += ["allotment-create"]
-    if "applicant" in roles or user.allotment_id:
-        # staged applicants (and approved students, who keep the link) reach their
-        # admission form / documents page
-        modules += ["admission"]
     if user.allotment_id:
-        # staged/approved students get the fees tile (installments appear after approval)
-        modules += ["my-fees"]
+        # allotment-linked login: the tile set is driven by the allotment status
+        allotment = db.query(Allotment).filter(Allotment.id == user.allotment_id).first()
+        if allotment and allotment.status == "APPROVED":
+            # approved admission unlocks the full resident set:
+            # maintenance, fees, receipts, attendance, documents
+            modules += ["my-complaints", "my-fees", "my-receipts",
+                        "my-attendance", "my-documents"]
+        else:
+            # pre-approval (reserved / submitted / sent back): form + documents only
+            modules += ["admission", "my-documents"]
     return modules
 
 
@@ -1439,7 +1436,7 @@ def get_allotment(allotment_id: int, db: Session = Depends(get_db),
 
 @app.get("/my/allotment")
 def my_allotment(db: Session = Depends(get_db),
-                 user: AppUser = Depends(require_modules("admission"))):
+                 user: AppUser = Depends(require_modules("admission", "my-documents"))):
     a = db.query(Allotment).filter(Allotment.id == user.allotment_id).first()
     if not a:
         raise HTTPException(status_code=404, detail="No allotment linked to this login")
@@ -1451,7 +1448,7 @@ def my_allotment(db: Session = Depends(get_db),
 
 @app.post("/my/allotment/submit")
 def submit_admission_form(form: AdmissionFormSubmit, db: Session = Depends(get_db),
-                          user: AppUser = Depends(require_modules("admission"))):
+                          user: AppUser = Depends(require_modules("admission", "my-documents"))):
     a = db.query(Allotment).filter(Allotment.id == user.allotment_id).first()
     if not a:
         raise HTTPException(status_code=404, detail="No allotment linked to this login")
@@ -2722,7 +2719,7 @@ def page_admission(request: Request, db: Session = Depends(get_db)):
     user = get_session_user(request, db)
     if not user:
         return RedirectResponse("/")
-    if "admission" not in compute_modules(user, db):
+    if not {"admission", "my-documents"} & set(compute_modules(user, db)):
         return PlainTextResponse("403 — you don't have access to this module", status_code=403)
     return FileResponse("admission.html", headers=NO_CACHE)
 

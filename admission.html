@@ -93,7 +93,7 @@
   <div class="banner" id="statusBanner" style="display:none"></div>
 
   <!-- (a) read-only allotment summary -->
-  <div class="card">
+  <div class="card" id="allotmentCard">
     <h2>Allotment details</h2>
     <div class="card-sub">Finalised at the office — read-only.</div>
     <div class="summary-grid" id="summaryGrid"></div>
@@ -162,26 +162,25 @@
     <button class="btn btn-primary" type="submit" id="submitBtn">Submit admission form</button>
   </form>
 
-  <!-- (d) documents -->
+  <!-- (d) documents — exactly 3 fixed fields -->
   <div class="card" id="documents">
-    <h2>Documents</h2>
-    <div class="card-sub">Upload a scan or photo — gallery or camera, your choice.</div>
-    <div class="row2">
-      <div class="field"><label>Category</label><select id="docCategory"></select></div>
-      <div class="field"><label>File</label><input type="file" id="docFile"></div>
-    </div>
-    <button class="btn btn-ghost" id="uploadBtn" style="width:100%">Upload document</button>
-    <div id="docList" style="margin-top:12px"></div>
+    <h2>My Documents</h2>
+    <div class="card-sub">Upload a scan or photo for each document — gallery or camera, your choice.</div>
+    <div id="docSlots"></div>
   </div>
 
-  <!-- (e) my fees + receipts (Phase 6B) -->
-  <div class="card" id="fees" style="display:none">
+  <!-- (e) my fees (Phase 6B): total agreed, paid, next due installment -->
+  <div class="card" id="fees">
     <h2>My Fees</h2>
-    <div class="card-sub">Installments, balances and receipts.</div>
+    <div class="card-sub">Your agreed fees and the next installment due.</div>
     <div class="summary-grid" id="feeSummary"></div>
     <div id="feeNextDue" style="margin:12px 0 4px"></div>
-    <div id="feeList"></div>
-    <h2 style="margin-top:18px" id="receipts">My Receipts</h2>
+  </div>
+
+  <!-- (f) my receipts: one numbered receipt per paid fee -->
+  <div class="card" id="receipts">
+    <h2>My Receipts</h2>
+    <div class="card-sub">Every fee payment bills a numbered PDF receipt here.</div>
     <div id="receiptList"></div>
   </div>
 </div>
@@ -290,40 +289,45 @@ document.getElementById("admissionForm").addEventListener("submit", async (e)=>{
   }catch(err){ toast(err.message, true); }
 });
 
-async function loadCategories(){
-  const cats = await api("/document-categories");
-  document.getElementById("docCategory").innerHTML =
-    cats.map(c=>`<option value="${esc(c.label)}">${esc(c.label)}</option>`).join("");
-}
+/* ---- Documents: exactly 3 fixed fields ---- */
+const DOC_CATEGORIES = ["Aadhaar Card / PAN Card", "Passport Size Photo", "Student Signature"];
 
 async function loadDocuments(){
   const docs = await api("/my/documents");
-  const wrap = document.getElementById("docList");
-  if(!docs.length){ wrap.innerHTML = `<div class="empty">No documents uploaded yet.</div>`; return; }
-  wrap.innerHTML = docs.map(d=>`
-    <div class="doc-row">
-      <div class="doc-name"><a href="/documents/${d.id}/file" target="_blank">${esc(d.original_name || "document")}</a></div>
-      <div class="doc-cat">${esc(d.category)}</div>
-      <span class="badge ${d.status}">${d.status}</span>
-      ${d.review_note ? `<div class="doc-note">${esc(d.review_note)}</div>` : ""}
-    </div>`).join("");
+  renderDocSlots(docs.filter(d => DOC_CATEGORIES.includes(d.category)));
 }
 
-document.getElementById("uploadBtn").addEventListener("click", async ()=>{
-  const fileInput = document.getElementById("docFile");
-  const category = document.getElementById("docCategory").value;
+function renderDocSlots(docs){
+  document.getElementById("docSlots").innerHTML = DOC_CATEGORIES.map((cat, i)=>{
+    const latest = docs.find(d => d.category === cat);  // API returns newest first
+    return `<div style="border:1px solid var(--line); border-radius:10px; padding:12px; margin-top:10px">
+      <div style="font-weight:600">${esc(cat)}</div>
+      ${latest ? `<div class="doc-row">
+        <div class="doc-name"><a href="/documents/${latest.id}/file" target="_blank">${esc(latest.original_name || "document")}</a></div>
+        <span class="badge ${latest.status}">${latest.status}</span>
+        ${latest.review_note ? `<div class="doc-note">${esc(latest.review_note)}</div>` : ""}
+      </div>` : `<div class="empty">Not uploaded yet.</div>`}
+      <div class="row2" style="margin-top:8px">
+        <div class="field"><input type="file" id="docFile_${i}"></div>
+        <div class="field"><button class="btn btn-ghost" style="width:100%" onclick="uploadDoc(${i})">Upload</button></div>
+      </div>
+    </div>`;
+  }).join("");
+}
+
+async function uploadDoc(i){
+  const fileInput = document.getElementById("docFile_" + i);
   if(!fileInput.files.length){ toast("Choose a file first", true); return; }
   const fd = new FormData();
   fd.append("file", fileInput.files[0]);
-  fd.append("category", category);
+  fd.append("category", DOC_CATEGORIES[i]);
   if(ALLOTMENT) fd.append("allotment_id", ALLOTMENT.id);
   try{
     await api("/documents/upload", { method:"POST", body: fd });
     toast("Document uploaded");
-    fileInput.value = "";
     await loadDocuments();
   }catch(err){ toast(err.message, true); }
-});
+}
 
 document.getElementById("homeBtn").addEventListener("click", ()=>{ location.href = "/"; });
 
@@ -332,34 +336,36 @@ document.getElementById("homeBtn").addEventListener("click", ()=>{ location.href
 async function loadFees(){
   let data;
   try{ data = await api("/my/fees"); }catch(e){ return; }
-  const card = document.getElementById("fees");
-  if(!data || !data.summary){ card.style.display = "none"; return; }
-  card.style.display = "";
+  if(!data || !data.summary) return;
   const s = data.summary;
   document.getElementById("feeSummary").innerHTML = [
-    ["Total", inr(s.total)], ["Paid", inr(s.paid)], ["Remaining", inr(s.remaining)],
+    ["Total Agreed Fees", inr(s.total)], ["Paid", inr(s.paid)], ["Remaining", inr(s.remaining)],
   ].map(([k,v])=>`<div class="sum-item"><div class="k">${k}</div><div class="v">${v}</div></div>`).join("");
-  const nd = s.next_due;
-  document.getElementById("feeNextDue").innerHTML = nd
-    ? `<div class="fee-note" style="margin:0">Next due: ${esc(nd.label)} — ${inr(nd.amount)} on ${esc(nd.due_date)} (${nd.days_left >= 0 ? nd.days_left + " day(s) left" : -nd.days_left + " day(s) overdue"})</div>`
-    : "";
-  document.getElementById("feeList").innerHTML = data.rows.length ? data.rows.map(f=>`
-    <div class="fee-row">
-      <div class="fee-head">
-        <div class="fee-label">${esc(f.label)}</div>
-        <span class="badge ${f.status}">${f.status}</span>
-      </div>
-      <div class="fee-meta">${inr(f.amount)} · due ${esc(f.due_date)}${f.paid_date ? " · paid " + esc(f.paid_date) : ""}</div>
-      ${f.pending_proof ? `<div class="fee-note">Payment proof uploaded — verification pending.</div>` : ""}
-      ${!f.pending_proof && f.proof_status === "REJECTED" && f.proof_note ? `<div class="fee-note rejected">Last proof rejected: ${esc(f.proof_note)}</div>` : ""}
-      ${f.status !== "PAID" && !f.pending_proof ? `
-        <div class="pay-box">
-          <input type="file" id="payFile_${f.id}" accept="image/*,.pdf">
-          <input type="text" id="payUtr_${f.id}" placeholder="UTR / transaction ID">
-          <button class="btn btn-ghost" onclick="payOnline(${f.id})">Pay Online</button>
-        </div>` : ""}
-    </div>`).join("") : `<div class="empty">No fee records yet.</div>`;
-  await loadReceipts();
+  // only the NEXT due installment is shown, with its pay-online box
+  const next = data.rows.find(f => f.status !== "PAID");
+  const nd = document.getElementById("feeNextDue");
+  if(!next){
+    nd.innerHTML = data.rows.length
+      ? `<div class="fee-note" style="margin:0">All installments paid. Thank you!</div>`
+      : `<div class="empty">No fee records yet — they appear once your admission is approved.</div>`;
+    return;
+  }
+  const daysLeft = Math.ceil((new Date(next.due_date) - new Date()) / 86400000);
+  nd.innerHTML = `<div class="fee-row">
+    <div class="fee-head">
+      <div class="fee-label">Next due: ${esc(next.label)}</div>
+      <span class="badge ${next.status}">${next.status}</span>
+    </div>
+    <div class="fee-meta">${inr(next.amount)} · due ${esc(next.due_date)} (${daysLeft >= 0 ? daysLeft + " day(s) left" : -daysLeft + " day(s) overdue"})</div>
+    ${next.pending_proof ? `<div class="fee-note">Payment proof uploaded — verification pending.</div>` : ""}
+    ${!next.pending_proof && next.proof_status === "REJECTED" && next.proof_note ? `<div class="fee-note rejected">Last proof rejected: ${esc(next.proof_note)}</div>` : ""}
+    ${!next.pending_proof ? `
+      <div class="pay-box">
+        <input type="file" id="payFile_${next.id}" accept="image/*,.pdf">
+        <input type="text" id="payUtr_${next.id}" placeholder="UTR / transaction ID">
+        <button class="btn btn-ghost" onclick="payOnline(${next.id})">Pay Online</button>
+      </div>` : ""}
+  </div>`;
 }
 
 async function payOnline(feeId){
@@ -388,6 +394,21 @@ async function loadReceipts(){
     </div>`).join("");
 }
 
+/* ---- per-feature views: each home tile shows ONLY its own card ---- */
+const FEATURE_VIEWS = {
+  "#documents": ["documents"],
+  "#fees":      ["fees"],
+  "#receipts":  ["receipts"],
+};
+const ALL_CARDS = ["allotmentCard", "admissionForm", "documents", "fees", "receipts"];
+
+function applyView(){
+  const show = FEATURE_VIEWS[location.hash] || ["allotmentCard", "admissionForm"];  // default: admission form
+  for(const id of ALL_CARDS)
+    document.getElementById(id).style.display = show.includes(id) ? "" : "none";
+}
+window.addEventListener("hashchange", applyView);
+
 (async function boot(){
   try{
     const me = await api("/auth/me");
@@ -397,10 +418,11 @@ async function loadReceipts(){
     if(me.organization) bits.push(me.organization.name);
     if(me.property) bits.push(me.property.name);
     document.getElementById("helloSub").textContent = bits.join(" · ");
+    applyView();
     await loadAllotment();
-    await loadCategories();
     await loadDocuments();
     await loadFees();
+    await loadReceipts();
   }catch(err){ toast(err.message, true); }
 })();
 </script>

@@ -1470,6 +1470,28 @@ def submit_admission_form(form: AdmissionFormSubmit, db: Session = Depends(get_d
     return allotment_payload(a, db)
 
 
+def create_booking_receipt(db: Session, a: Allotment, *, received_by: str) -> None:
+    """Bill the booking amount's receipt (idempotent — one per allotment).
+    The payment details come from the admission form's payment section, which
+    the student must fill before submitting — so approval means it was paid."""
+    existing = db.query(Receipt).filter(Receipt.allotment_id == a.id,
+                                      Receipt.channel == "BOOKING").first()
+    if existing:
+        return
+    form = json.loads(a.form_data) if a.form_data else {}
+    create_receipt(
+        db,
+        organization_id=a.organization_id, property_id=a.property_id,
+        student_id=a.student_id,  # NULL if billed before approval
+        label=f"Booking Amount — {a.admission_no}",
+        amount=a.booking_amount,
+        payment_mode=form.get("payment_mode") or "Cash",
+        payment_date=form.get("payment_date") or date.today().isoformat(),
+        channel="BOOKING", received_by=received_by,
+        allotment_id=a.id, room_id=a.room_id, bed_id=a.bed_id,
+    )
+
+
 @app.post("/allotments/{allotment_id}/approve")
 def approve_allotment(allotment_id: int, db: Session = Depends(get_db),
                       user: AppUser = Depends(require_modules("admin"))):
@@ -1504,6 +1526,9 @@ def approve_allotment(allotment_id: int, db: Session = Depends(get_db),
                          label=f"Installment {i} of {n} — {a.admission_no}",
                          amount=int(inst["amount"]), due_date=inst["due_date"],
                          status="PENDING", allotment_id=a.id, installment_no=i))
+    # the booking amount is paid with the form — bill its receipt at approval,
+    # like every other payment (idempotent with verify-payment)
+    create_booking_receipt(db, a, received_by=user.name)
     write_allotment_audit(db, a.id, "approved", user)
     db.commit()
     return allotment_payload(a, db)
@@ -1558,21 +1583,8 @@ def verify_allotment_payment(allotment_id: int, db: Session = Depends(get_db),
     a.payment_verified_by = user.id
     a.payment_verified_at = datetime.utcnow()
     write_allotment_audit(db, a.id, "payment_verified", user)
-    # Phase 6B: the verified booking amount gets its own receipt (idempotent — one per allotment)
-    existing = db.query(Receipt).filter(Receipt.allotment_id == a.id, Receipt.channel == "BOOKING").first()
-    if not existing:
-        form = json.loads(a.form_data) if a.form_data else {}
-        create_receipt(
-            db,
-            organization_id=a.organization_id, property_id=a.property_id,
-            student_id=a.student_id,  # NULL if payment is verified before approval
-            label=f"Booking Amount — {a.admission_no}",
-            amount=a.booking_amount,
-            payment_mode=form.get("payment_mode") or "Cash",
-            payment_date=form.get("payment_date") or date.today().isoformat(),
-            channel="BOOKING", received_by=user.name,
-            allotment_id=a.id, room_id=a.room_id, bed_id=a.bed_id,
-        )
+    # Phase 6B: the verified booking amount gets its own receipt (idempotent)
+    create_booking_receipt(db, a, received_by=user.name)
     db.commit()
     return allotment_payload(a, db)
 
@@ -2024,7 +2036,9 @@ def admin_fees_dashboard(property_id: int | None = None, db: Session = Depends(g
 
 @app.get("/my/fees")
 def my_fees(db: Session = Depends(get_db), user: AppUser = Depends(require_user)):
-    """The student's own fee records + summary. OVERDUE is derived, VOID is hidden."""
+    """The student's own fee position: total agreed, what was paid when, next due.
+    Every payment bills a receipt, so 'paid' is the sum of the student's receipts.
+    OVERDUE is derived, VOID is hidden."""
     fees = db.query(FeeRecord).filter(FeeRecord.student_id == user.student_id,
                                       FeeRecord.status != "VOID")\
         .order_by(FeeRecord.due_date).all() if user.student_id else []
@@ -2042,15 +2056,25 @@ def my_fees(db: Session = Depends(get_db), user: AppUser = Depends(require_user)
             "proof_status": latest_proof.status if latest_proof else None,
             "proof_note": latest_proof.review_note if latest_proof else None,
         })
-    total = sum(f.amount for f in fees)
-    paid = sum(f.amount for f in fees if f.status == "PAID")
+    receipts = db.query(Receipt).filter(Receipt.student_id == user.student_id)\
+        .order_by(Receipt.id).all() if user.student_id else []
+    payments = [{"id": r.id, "receipt_display": receipt_display_no(r), "label": r.label,
+                 "amount": r.amount, "payment_date": r.payment_date,
+                 "payment_mode": r.payment_mode} for r in receipts]
+    allotment = db.query(Allotment).filter(Allotment.id == user.allotment_id).first() \
+        if user.allotment_id else None
+    # allotment student: the agreed total is the negotiated price (installments are
+    # just its split); legacy student: fall back to the sum of fee records
+    total = allotment.negotiated_total if allotment else sum(f.amount for f in fees)
+    paid = sum(r.amount for r in receipts) if allotment else \
+        sum(f.amount for f in fees if f.status == "PAID")
     next_due = None
     upcoming = [f for f in fees if f.status == "PENDING"]
     if upcoming:
         f = upcoming[0]
         next_due = {"label": f.label, "amount": f.amount, "due_date": f.due_date,
                     "days_left": (date.fromisoformat(f.due_date) - today).days}
-    return {"rows": rows,
+    return {"rows": rows, "payments": payments,
             "summary": {"total": total, "paid": paid, "remaining": total - paid,
                         "next_due": next_due}}
 

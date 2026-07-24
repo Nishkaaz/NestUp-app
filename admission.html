@@ -169,12 +169,15 @@
     <div id="docSlots"></div>
   </div>
 
-  <!-- (e) my fees (Phase 6B): total agreed, paid, next due installment -->
+  <!-- (e) my fees (Phase 6B): total agreed / paid history / next installment -->
   <div class="card" id="fees">
     <h2>My Fees</h2>
-    <div class="card-sub">Your agreed fees and the next installment due.</div>
+    <div class="card-sub">Your agreed fees, what you paid when, and the next installment due.</div>
     <div class="summary-grid" id="feeSummary"></div>
-    <div id="feeNextDue" style="margin:12px 0 4px"></div>
+    <h2 style="margin-top:18px">Paid</h2>
+    <div id="feePaid"></div>
+    <h2 style="margin-top:18px">Next Installment</h2>
+    <div id="feeNextDue"></div>
   </div>
 
   <!-- (f) my receipts: one numbered receipt per paid fee -->
@@ -339,8 +342,18 @@ async function loadFees(){
   if(!data || !data.summary) return;
   const s = data.summary;
   document.getElementById("feeSummary").innerHTML = [
-    ["Total Agreed Fees", inr(s.total)], ["Paid", inr(s.paid)], ["Remaining", inr(s.remaining)],
+    ["Total Agreed Fees", inr(s.total)], ["Remaining", inr(s.remaining)],
   ].map(([k,v])=>`<div class="sum-item"><div class="k">${k}</div><div class="v">${v}</div></div>`).join("");
+  // what was paid, and when — one row per billed receipt
+  const paid = document.getElementById("feePaid");
+  paid.innerHTML = data.payments && data.payments.length ? data.payments.map(p=>`
+    <div class="fee-row">
+      <div class="fee-head">
+        <div class="fee-label">${esc(p.label)}</div>
+        <span class="badge PAID">${inr(p.amount)}</span>
+      </div>
+      <div class="fee-meta">paid on ${esc(p.payment_date)} · ${esc(p.payment_mode)} · receipt <a href="/receipts/${p.id}/pdf" target="_blank">${esc(p.receipt_display)}</a></div>
+    </div>`).join("") : `<div class="empty">No payments yet.</div>`;
   // only the NEXT due installment is shown, with its pay-online box
   const next = data.rows.find(f => f.status !== "PAID");
   const nd = document.getElementById("feeNextDue");

@@ -253,6 +253,37 @@ Technical rules: server-side filtering (don't load everything and filter in the 
 - [ ] Vacancy view's empty-bed counts match actual occupancy in hostel.db
 - [ ] Student/staff/warden/management home screens unchanged
 
+### Phase 6C — Legacy Migration & Account Tools
+Needed for every real customer onboarding: existing residents who were admitted on paper must be migratable into the system without the allotment flow.
+- **Reset PIN**: admin can reset ANY person's PIN (student/staff/technician/warden) from their edit page — generates a new temp PIN shown once with a copy button.
+- **Documents for all**: the Documents module is visible to EVERY student, whether created via allotment or legacy.
+- **Bed assignment for legacy students**: admin can assign/change a bed for any existing student, so they appear correctly in the bed matrix and vacancy counts.
+- **Manual fee record**: admin can create a fee record for any existing student WITHOUT an allotment: negotiated total, amount already paid (with payment date — generates a backdated numbered receipt), and installments for the remaining balance. This is how a hostel's current paper-based residents get migrated.
+**Acceptance checks:**
+- [ ] Admin resets a student's PIN and can log in with the new one
+- [ ] A legacy student sees Documents and My Fees after admin assigns bed + fee record
+- [ ] Backdated payment generates a proper receipt and correct remaining balance
+- [ ] Vacancy and fees dashboards reflect migrated legacy students accurately
+
+### Phase 8 — NESTUP Rebrand, Landing Page, Role-Final Homes & Launch Polish
+- **Brand**: the product is called **NESTUP**. Apply the name + a clean logo/wordmark everywhere: landing page, login, all portal headers, PDF receipts. Consistent final design pass (colors, spacing, typography) across every page — this is the pitch-ready UI.
+- **Public landing page** at `/`: NESTUP-branded home page (hero, brief "what it does" for hostel owners, Sign In button) → login lives on a SEPARATE page (`/login`).
+- **Data reset**: wipe all test/demo operational data — students, staff, technicians, wardens, tasks, complaints, attendance, fees, receipts, photos, notifications, escalation logs. KEEP the org "kalash", its buildings/rooms/beds structure, and the admin account. (Also provide a full-wipe option including buildings for fresh deployments.)
+- **Final role homes** (exactly these, nothing more):
+  - **Student**: Maintenance, Fees, Receipts, Attendance, Documents — 5 tiles only.
+  - **Staff**: Today's Work + selfie punch-in ONLY. Minimum features, low-tech-literacy design.
+  - **Management**: Problems (student complaints — manage/resolve), Task Responsibilities (create/edit/reassign templates), Rooms & Beds (add/edit within the org's buildings), Notifications.
+  - **Admin**: everything, and ONLY admin can add/edit/delete BUILDINGS.
+- **Permission change**: management CAN add/edit rooms and beds in the org's buildings (previously admin-only). Buildings remain admin-only.
+- **Forgot PIN**: `/forgot-pin` page → user enters username + registered phone → creates a PIN-reset request notification to admin AND management → they reset via the existing Reset PIN button and share the new PIN offline. No SMS/email in this phase.
+**Acceptance checks:**
+- [ ] Landing page shows NESTUP branding; login is a separate page linked from it
+- [ ] After data reset: zero students/staff/tasks remain; org, buildings, rooms, beds, admin account intact
+- [ ] Student home shows exactly the 5 tiles; staff home shows only Today's Work + punch-in
+- [ ] Management can edit rooms/beds but CANNOT add/edit/delete buildings (button hidden AND server refuses)
+- [ ] Forgot PIN request reaches admin + management notifications
+- [ ] Receipts and all portal headers carry NESTUP branding
+
 ---
 
 ## 10. Working Agreement

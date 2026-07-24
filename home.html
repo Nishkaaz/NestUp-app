@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>NESTUP — Home</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&family=IBM+Plex+Mono:wght@500;600&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --bg:#12161f; --surface:#1a202c; --surface-2:#212838; --line:#2a3244;
+    --text:#e7eaf1; --text-dim:#8b93a7; --accent:#2dd4bf; --accent-dim:#1a4a45;
+    --rose:#f0577a; --rose-dim:#3d1e28;
+  }
+  *{ box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  body{ margin:0; background:var(--bg); color:var(--text); font-family:'Inter',sans-serif; -webkit-font-smoothing:antialiased; }
+  h2{ font-family:'Space Grotesk',sans-serif; }
+  .app{ max-width:520px; margin:0 auto; min-height:100vh; display:flex; flex-direction:column; padding:0 20px; }
+  #homeView{ flex:1; display:flex; flex-direction:column; padding:24px 0 40px; }
+  .brandbar{ margin-bottom:14px; }
+  .wordmark{ font-family:'Space Grotesk'; font-weight:700; font-size:16px; letter-spacing:3px; }
+  .wordmark b{ color:var(--accent); font-weight:700; }
+  .hdr{ display:flex; align-items:center; gap:12px; margin-bottom:6px; }
+  .avatar{ width:52px; height:52px; border-radius:14px; background:var(--accent-dim); border:1px solid var(--accent);
+           color:var(--accent); display:flex; align-items:center; justify-content:center;
+           font-family:'Space Grotesk'; font-weight:700; font-size:20px; }
+  .hdr-name{ font-family:'Space Grotesk'; font-size:22px; font-weight:700; }
+  .hdr-sub{ color:var(--text-dim); font-size:13px; margin-top:2px; }
+  .hdr-right{ margin-left:auto; }
+  .mod-grid{ display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-top:22px; }
+  .mod-card{ background:var(--surface); border:1.5px solid var(--line); border-radius:16px; padding:20px 16px;
+             cursor:pointer; transition:.15s; text-decoration:none; color:var(--text); display:block; }
+  .mod-card:hover{ border-color:var(--accent); }
+  .mod-icon{ font-size:30px; margin-bottom:10px; }
+  .mod-title{ font-family:'Space Grotesk'; font-weight:700; font-size:15px; }
+  .mod-desc{ color:var(--text-dim); font-size:12.5px; margin-top:4px; line-height:1.4; }
+  .btn-ghost{ background:var(--surface-2); color:var(--text); border:1px solid var(--line); border-radius:14px;
+              min-height:42px; padding:8px 16px; font-size:14px; font-family:'Space Grotesk'; font-weight:600; cursor:pointer; }
+  .toast-wrap{ position:fixed; bottom:20px; left:50%; transform:translateX(-50%); z-index:99; }
+  .toast{ background:var(--surface-2); border:1px solid var(--line); border-left:3px solid var(--rose);
+          padding:14px 16px; border-radius:10px; font-size:15px; }
+</style>
+</head>
+<body>
+<div class="app">
+  <div id="homeView">
+    <div class="brandbar"><div class="wordmark">NEST<b>UP</b></div></div>
+    <div class="hdr">
+      <div class="avatar" id="avatar">?</div>
+      <div>
+        <div class="hdr-name" id="helloName"></div>
+        <div class="hdr-sub" id="helloSub"></div>
+      </div>
+      <div class="hdr-right"><button class="btn-ghost" id="logoutBtn">Log out</button></div>
+    </div>
+    <h2 style="font-size:16px; margin:18px 0 0; color:var(--text-dim); font-weight:600;">Your modules</h2>
+    <div class="mod-grid" id="modGrid"></div>
+  </div>
+</div>
+<div class="toast-wrap" id="toastWrap"></div>
+
+<script>
+const MODULES = {
+  "my-complaints":  { icon:"📝", title:"Maintenance",    desc:"File and track complaints from your room", href:"/app/dashboard#student-complaints" },
+  "my-attendance":  { icon:"📅", title:"Attendance",     desc:"Your attendance history and summary",      href:"/app/dashboard#student-attendance" },
+  "ticket-inbox":   { icon:"🔧", title:"Ticket Inbox",   desc:"Accept, reject and resolve assigned tickets", href:"/app/dashboard#technician" },
+  "my-tasks":       { icon:"✅", title:"Today's Work",   desc:"Punch in and complete your timed tasks",   href:"/app/staff" },
+  "roll-call":      { icon:"📋", title:"Roll Call",      desc:"Daily attendance roll call",               href:"/app/dashboard#warden-rollcall" },
+  "late-arrivals":  { icon:"🌙", title:"Late Arrivals",  desc:"Log students returning late",              href:"/app/dashboard#warden-late" },
+  "records":        { icon:"🗂️", title:"Records",        desc:"Attendance records for your building",     href:"/app/dashboard#warden-records" },
+  "admission":      { icon:"🎓", title:"My Admission",   desc:"Complete your admission form and upload documents", href:"/app/admission" },
+  "my-fees":        { icon:"💳", title:"Fees",           desc:"Agreed total, payments and next installment", href:"/app/admission#fees" },
+  "my-receipts":    { icon:"🧾", title:"Receipts",       desc:"Your numbered payment receipts as PDF", href:"/app/admission#receipts" },
+  "my-documents":   { icon:"📄", title:"Documents",      desc:"Aadhaar/PAN, photo and signature", href:"/app/admission#documents" },
+  "mg-problems":       { icon:"🛠️", title:"Problems",             desc:"Student complaints — manage and resolve", href:"/app/dashboard#admin-tickets" },
+  "mg-templates":      { icon:"📋", title:"Task Responsibilities", desc:"Create, edit and reassign staff tasks",  href:"/app/dashboard#admin-templates" },
+  "mg-rooms":          { icon:"🛏️", title:"Rooms & Beds",         desc:"Add and edit rooms and beds",             href:"/app/dashboard#admin-rooms" },
+  "mg-notifications":  { icon:"🔔", title:"Notifications",        desc:"Alerts and PIN-reset requests",           href:"/app/dashboard#admin-notifications" },
+  "admin":          { icon:"🛠️", title:"Admin",          desc:"Tickets, buildings, people, notifications", href:"/app/dashboard#admin-tickets" },
+  "ov-attendance":   { icon:"📅", title:"Attendance Overview",   desc:"Who is present, absent or late — by building", href:"/app/oversight#attendance" },
+  "ov-maintenance":  { icon:"🔧", title:"Maintenance Overview",  desc:"All tickets across buildings by status",       href:"/app/oversight#maintenance" },
+  "ov-fees":         { icon:"💰", title:"Fees Overview",         desc:"Paid, pending and overdue fees by building",   href:"/app/oversight#fees" },
+  "ov-housekeeping": { icon:"🧹", title:"Housekeeping Overview", desc:"Today's staff tasks and photo proof",          href:"/app/oversight#housekeeping" },
+  "ov-vacancy":      { icon:"🛏️", title:"Vacancy Overview",      desc:"Occupied and empty beds, room by room",        href:"/app/oversight#vacancy" },
+};
+
+async function api(path, opts){
+  const res = await fetch(path, { headers:{'Content-Type':'application/json'}, ...opts });
+  if(res.status === 401){ location.href = "/login"; throw new Error("unauthorized"); }
+  const data = await res.json().catch(()=>({}));
+  if(!res.ok) throw Object.assign(new Error(data.detail || res.statusText), { status: res.status });
+  return data;
+}
+
+function showHome(me){
+  document.getElementById("avatar").textContent = (me.user.name||"?").trim().slice(0,2).toUpperCase();
+  document.getElementById("helloName").textContent = "Namaste, " + me.user.name;
+  const bits = [];
+  if(me.organization) bits.push(me.organization.name);
+  if(me.property) bits.push(me.property.name);
+  document.getElementById("helloSub").textContent = bits.join(" · ");
+  const grid = document.getElementById("modGrid");
+  grid.innerHTML = "";
+  for(const key of me.modules){
+    const m = MODULES[key];
+    if(!m) continue;
+    const a = document.createElement("a");
+    a.className = "mod-card";
+    a.href = m.href;
+    a.innerHTML = `<div class="mod-icon">${m.icon}</div><div class="mod-title">${m.title}</div><div class="mod-desc">${m.desc}</div>`;
+    grid.appendChild(a);
+  }
+}
+
+document.getElementById("logoutBtn").addEventListener("click", async ()=>{
+  try{ await api("/auth/logout", { method:"POST" }); }catch(e){}
+  location.href = "/login";
+});
+
+(async function boot(){
+  try{ showHome(await api("/auth/me")); }catch(e){}
+})();
+</script>
+</body>
+</html>

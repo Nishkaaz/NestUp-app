@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>NESTUP — Forgot PIN</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&family=IBM+Plex+Mono:wght@500;600&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --bg:#12161f; --surface:#1a202c; --surface-2:#212838; --line:#2a3244;
+    --text:#e7eaf1; --text-dim:#8b93a7; --accent:#2dd4bf; --accent-dim:#1a4a45;
+    --rose:#f0577a; --rose-dim:#3d1e28; --green:#34d399; --green-dim:#14332a;
+  }
+  *{ box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  body{ margin:0; background:var(--bg); color:var(--text); font-family:'Inter',sans-serif; -webkit-font-smoothing:antialiased; }
+  h1{ font-family:'Space Grotesk',sans-serif; }
+  .app{ max-width:520px; margin:0 auto; min-height:100vh; display:flex; flex-direction:column; padding:0 20px; }
+  #view{ flex:1; display:flex; flex-direction:column; justify-content:center; gap:16px; padding:28px 0; }
+  .wordmark{ font-family:'Space Grotesk'; font-weight:700; font-size:20px; letter-spacing:3px; text-decoration:none; color:var(--text); display:inline-block; margin-bottom:6px; }
+  .wordmark b{ color:var(--accent); font-weight:700; }
+  .gate-eyebrow{ color:var(--accent); font-size:13px; letter-spacing:2px; text-transform:uppercase; font-weight:600; }
+  .gate-title{ font-size:34px; font-weight:700; margin:0; }
+  .gate-sub{ color:var(--text-dim); font-size:15px; margin:0 0 8px; }
+  label{ font-size:13px; color:var(--text-dim); font-weight:600; margin-bottom:-8px; }
+  input{ width:100%; min-height:56px; background:var(--surface-2); color:var(--text); border:1px solid var(--line);
+         border-radius:14px; font-family:'Inter',sans-serif; font-size:17px; padding:0 16px; }
+  input:focus{ outline:none; border-color:var(--accent); }
+  .btn{ display:flex; align-items:center; justify-content:center; gap:10px; width:100%; min-height:56px; border:none;
+        border-radius:14px; font-family:'Space Grotesk',sans-serif; font-size:17px; font-weight:600; cursor:pointer; transition:.15s; }
+  .btn:active{ transform:scale(.97); }
+  .btn-primary{ background:var(--accent); color:#0b1514; }
+  .ok{ display:none; background:var(--green-dim); border:1px solid var(--green); color:var(--green);
+       border-radius:12px; padding:14px 16px; font-size:14px; font-weight:600; line-height:1.5; }
+  .err{ display:none; background:var(--rose-dim); border:1px solid var(--rose); color:var(--rose);
+        border-radius:12px; padding:12px 16px; font-size:14px; font-weight:600; }
+  .links{ display:flex; justify-content:space-between; font-size:13px; }
+  .links a{ color:var(--text-dim); text-decoration:none; }
+  .links a:hover{ color:var(--accent); }
+</style>
+</head>
+<body>
+<div class="app">
+  <div id="view">
+    <div>
+      <a class="wordmark" href="/">NEST<b>UP</b></a>
+      <div class="gate-eyebrow">Forgot PIN</div>
+      <h1 class="gate-title">Request a PIN reset</h1>
+      <p class="gate-sub">Enter your username and the phone number registered with the office.
+        The office will verify you and share a new PIN.</p>
+    </div>
+    <div class="err" id="errBox"></div>
+    <div class="ok" id="okBox">Request received. The office has been notified — they will verify your identity and share a new PIN with you offline.</div>
+    <label>Username</label>
+    <input id="inUser" autocomplete="username" placeholder="e.g. sunita">
+    <label>Registered phone</label>
+    <input id="inPhone" inputmode="tel" placeholder="e.g. 9876543210">
+    <button class="btn btn-primary" id="reqBtn">Request reset →</button>
+    <div class="links">
+      <a href="/login">← Back to sign in</a>
+    </div>
+  </div>
+</div>
+
+<script>
+document.getElementById("reqBtn").addEventListener("click", async ()=>{
+  const username = document.getElementById("inUser").value.trim();
+  const phone = document.getElementById("inPhone").value.trim();
+  const err = document.getElementById("errBox");
+  const ok = document.getElementById("okBox");
+  err.style.display = "none"; ok.style.display = "none";
+  if(!username || !phone){ err.textContent = "Enter both username and registered phone"; err.style.display = "block"; return; }
+  try{
+    const res = await fetch("/auth/forgot-pin", { method:"POST", headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({ username, phone }) });
+    const data = await res.json().catch(()=>({}));
+    if(!res.ok) throw new Error(data.detail || "Something went wrong");
+    ok.style.display = "block";
+    document.getElementById("inUser").value = "";
+    document.getElementById("inPhone").value = "";
+  }catch(e){ err.textContent = e.message; err.style.display = "block"; }
+});
+</script>
+</body>
+</html>

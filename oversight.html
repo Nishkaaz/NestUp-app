@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Hostel Ops — Admin Oversight</title>
+<title>NESTUP — Admin Oversight</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&family=IBM+Plex+Mono:wght@500;600&display=swap" rel="stylesheet">
 <style>
@@ -84,7 +84,7 @@
 </head>
 <body>
 <header>
-  <div class="brand"><span class="dot"></span><div>Hostel Ops<small>Admin Oversight</small></div></div>
+  <div class="brand"><span class="dot"></span><div>NESTUP<small>Admin Oversight</small></div></div>
   <nav id="tabs">
     <button class="tab" data-view="attendance">Attendance</button>
     <button class="tab" data-view="maintenance">Maintenance</button>
@@ -92,7 +92,7 @@
     <button class="tab" data-view="housekeeping">Housekeeping</button>
     <button class="tab" data-view="vacancy">Vacancy</button>
   </nav>
-  <a class="home-link" href="/">← Home</a>
+  <a class="home-link" href="/home">← Home</a>
 </header>
 
 <main>
@@ -169,7 +169,7 @@ const today = new Date().toLocaleDateString('en-CA'); // YYYY-MM-DD local
 
 async function api(path){
   const res = await fetch(path);
-  if(res.status === 401){ location.href = "/"; throw new Error("unauthorized"); }
+  if(res.status === 401){ location.href = "/login"; throw new Error("unauthorized"); }
   if(!res.ok) throw new Error((await res.json().catch(()=>({}))).detail || res.statusText);
   return res.json();
 }

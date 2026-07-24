@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>NESTUP — Sign in</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&family=IBM+Plex+Mono:wght@500;600&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --bg:#12161f; --surface:#1a202c; --surface-2:#212838; --line:#2a3244;
+    --text:#e7eaf1; --text-dim:#8b93a7; --accent:#2dd4bf; --accent-dim:#1a4a45;
+    --rose:#f0577a; --rose-dim:#3d1e28;
+  }
+  *{ box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  body{ margin:0; background:var(--bg); color:var(--text); font-family:'Inter',sans-serif; -webkit-font-smoothing:antialiased; }
+  h1{ font-family:'Space Grotesk',sans-serif; }
+  .app{ max-width:520px; margin:0 auto; min-height:100vh; display:flex; flex-direction:column; padding:0 20px; }
+  #loginView{ flex:1; display:flex; flex-direction:column; justify-content:center; gap:16px; padding:28px 0; }
+  .wordmark{ font-family:'Space Grotesk'; font-weight:700; font-size:20px; letter-spacing:3px; text-decoration:none; color:var(--text); display:inline-block; margin-bottom:6px; }
+  .wordmark b{ color:var(--accent); font-weight:700; }
+  .gate-eyebrow{ color:var(--accent); font-size:13px; letter-spacing:2px; text-transform:uppercase; font-weight:600; }
+  .gate-title{ font-size:34px; font-weight:700; margin:0; }
+  .gate-sub{ color:var(--text-dim); font-size:15px; margin:0 0 8px; }
+  label{ font-size:13px; color:var(--text-dim); font-weight:600; margin-bottom:-8px; }
+  input{ width:100%; min-height:56px; background:var(--surface-2); color:var(--text); border:1px solid var(--line);
+         border-radius:14px; font-family:'Inter',sans-serif; font-size:17px; padding:0 16px; }
+  input:focus{ outline:none; border-color:var(--accent); }
+  .btn{ display:flex; align-items:center; justify-content:center; gap:10px; width:100%; min-height:56px; border:none;
+        border-radius:14px; font-family:'Space Grotesk',sans-serif; font-size:17px; font-weight:600; cursor:pointer; transition:.15s; }
+  .btn:active{ transform:scale(.97); }
+  .btn-primary{ background:var(--accent); color:#0b1514; }
+  .err{ display:none; background:var(--rose-dim); border:1px solid var(--rose); color:var(--rose);
+        border-radius:12px; padding:12px 16px; font-size:14px; font-weight:600; }
+  .links{ display:flex; justify-content:space-between; font-size:13px; }
+  .links a{ color:var(--text-dim); text-decoration:none; }
+  .links a:hover{ color:var(--accent); }
+  .toast-wrap{ position:fixed; bottom:20px; left:50%; transform:translateX(-50%); z-index:99; }
+  .toast{ background:var(--surface-2); border:1px solid var(--line); border-left:3px solid var(--rose);
+          padding:14px 16px; border-radius:10px; font-size:15px; }
+</style>
+</head>
+<body>
+<div class="app">
+  <div id="loginView">
+    <div>
+      <a class="wordmark" href="/">NEST<b>UP</b></a>
+      <div class="gate-eyebrow">Sign in</div>
+      <h1 class="gate-title">Welcome back</h1>
+      <p class="gate-sub">One login for everyone — student, staff, warden, management, admin.</p>
+    </div>
+    <div class="err" id="loginErr">Wrong username or PIN</div>
+    <label>Username</label>
+    <input id="inUser" autocomplete="username" placeholder="e.g. sunita">
+    <label>PIN</label>
+    <input id="inPin" type="password" inputmode="numeric" autocomplete="current-password" placeholder="••••">
+    <button class="btn btn-primary" id="loginBtn">Sign in →</button>
+    <div class="links">
+      <a href="/">← Back to home</a>
+      <a href="/forgot-pin">Forgot PIN?</a>
+    </div>
+  </div>
+</div>
+<div class="toast-wrap" id="toastWrap"></div>
+
+<script>
+async function api(path, opts){
+  const res = await fetch(path, { headers:{'Content-Type':'application/json'}, ...opts });
+  const data = await res.json().catch(()=>({}));
+  if(!res.ok) throw Object.assign(new Error(data.detail || res.statusText), { status: res.status });
+  return data;
+}
+
+async function doLogin(){
+  const username = document.getElementById("inUser").value.trim();
+  const pin = document.getElementById("inPin").value.trim();
+  if(!username || !pin) return;
+  try{
+    await api("/auth/login", { method:"POST", body: JSON.stringify({ username, pin }) });
+    location.href = "/home";
+  }catch(e){
+    document.getElementById("loginErr").style.display = "block";
+  }
+}
+document.getElementById("loginBtn").addEventListener("click", doLogin);
+document.getElementById("inPin").addEventListener("keydown", e=>{ if(e.key==="Enter") doLogin(); });
+document.getElementById("inUser").addEventListener("keydown", e=>{ if(e.key==="Enter") document.getElementById("inPin").focus(); });
+document.getElementById("inUser").focus();
+</script>
+</body>
+</html>

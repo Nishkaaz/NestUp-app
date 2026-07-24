@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Hostel Ops</title>
+<title>NESTUP</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&family=IBM+Plex+Mono:wght@500;600&display=swap" rel="stylesheet">
 <style>
@@ -196,7 +196,7 @@
 
 <div id="app">
   <header>
-    <div class="brand"><span class="dot"></span> <div>Hostel Ops <small id="roleSmall">Operations Desk</small></div></div>
+    <div class="brand"><span class="dot"></span> <div>NESTUP <small id="roleSmall">Operations Desk</small></div></div>
     <nav id="tabNav"></nav>
     <div class="who">
       <div class="who-pill"><div class="who-avatar" id="whoAvatar">?</div> <span id="whoLabel">&mdash;</span></div>
@@ -540,7 +540,7 @@ function showCredentialsModal(username, pin){
   `);
 }
 async function copyCredentials(username, pin){
-  const text = `Hostel login — username: ${username}, PIN: ${pin}`;
+  const text = `NESTUP login — username: ${username}, PIN: ${pin}`;
   try{
     await navigator.clipboard.writeText(text);
   }catch(e){
@@ -549,6 +549,17 @@ async function copyCredentials(username, pin){
     document.execCommand('copy'); ta.remove();
   }
   toast('Credentials copied');
+}
+
+function canResetPin(){
+  return !!(ME && ME.user && (ME.user.roles||[]).some(r=>r==='admin'||r==='management'));
+}
+async function resetPin(username){
+  if(!confirm(`Reset PIN for @${username}? The old PIN stops working immediately.`)) return;
+  try{
+    const res = await api('/users/reset-pin', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ username }) });
+    showCredentialsModal(res.username, res.pin);
+  }catch(e){ toast(e.message || 'Reset failed', true); }
 }
 
 function statusLabel(s){ return (s||'').replaceAll('_',' '); }
@@ -585,6 +596,7 @@ function modulesToDashRoles(modules){
   if(modules.includes('my-complaints') || modules.includes('my-attendance')) roles.push('student');
   if(modules.includes('ticket-inbox')) roles.push('technician');
   if(modules.includes('roll-call') || modules.includes('late-arrivals') || modules.includes('records')) roles.push('warden');
+  if(modules.includes('mg-problems') || modules.includes('mg-templates') || modules.includes('mg-rooms') || modules.includes('mg-notifications')) roles.push('management');
   if(modules.includes('admin')) roles.push('admin');
   return roles;
 }
@@ -593,12 +605,12 @@ async function bootFromSession(){
   let me;
   try{
     const res = await fetch(API + '/auth/me');
-    if(res.status === 401){ location.href = '/'; return; }
+    if(res.status === 401){ location.href = '/login'; return; }
     me = await res.json();
-  }catch(e){ location.href = '/'; return; }
+  }catch(e){ location.href = '/login'; return; }
   ME = me;
   DASH_ROLES = modulesToDashRoles(me.modules || []);
-  if(DASH_ROLES.length === 0){ location.href = '/'; return; }
+  if(DASH_ROLES.length === 0){ location.href = '/login'; return; }
 
   SESSION = {
     role: DASH_ROLES[0],
@@ -619,7 +631,7 @@ async function bootFromSession(){
 el('#switchRole').textContent = 'log out';
 el('#switchRole').addEventListener('click', async ()=>{
   await fetch(API + '/auth/logout', { method:'POST' }).catch(()=>{});
-  location.href = '/';
+  location.href = '/login';
 });
 
 /* ================= APP SHELL ================= */
@@ -649,6 +661,12 @@ const TAB_CONFIG = {
     { key:'admin-escalation', label:'Escalation' },
     { key:'admin-proofwall', label:'Proof Wall' },
     { key:'admin-performance', label:'Performance' },
+    { key:'admin-notifications', label:'Notifications' },
+  ],
+  management: [
+    { key:'admin-tickets', label:'Problems' },
+    { key:'admin-templates', label:'Task Responsibilities' },
+    { key:'admin-rooms', label:'Rooms & Beds' },
     { key:'admin-notifications', label:'Notifications' },
   ],
 };
@@ -1231,7 +1249,7 @@ async function renderRoomList(){
         <b>Room ${esc(r.room_number)}</b>
         <span class="room-meta">floor ${esc(r.floor)} · ${esc(r.room_type)} · ${r.occupied}/${r.capacity} occupied</span>
         <button class="btn small ghost" onclick="openRoomForm(${r.id})">Edit</button>
-        <button class="btn small danger" onclick="deleteRoom(${r.id})">Delete</button>
+        ${ME.user.roles.includes('admin') ? `<button class="btn small danger" onclick="deleteRoom(${r.id})">Delete</button>` : ''}
       </div>
       <div class="beds">${r.beds.map(b=>`
         <div class="bed-chip ${b.status==='AVAILABLE'?'avail':b.status==='BLOCKED'?'blocked':b.status==='RESERVED'?'reserved':b.status==='BOOKED'?'booked':b.status==='CLEANING'?'cleaning':'occ'}">
@@ -1670,6 +1688,7 @@ function renderTechGrid(){
         <button class="btn small ghost" onclick="openTechForm(${t.id})">Edit</button>
         <button class="btn small ${t.active==='active'?'warn':'ghost'}" onclick="toggleTechActive(${t.id},'${t.active}')">${t.active==='active'?'Deactivate':'Reactivate'}</button>
         <button class="btn small danger" onclick="deleteTech(${t.id})">Delete</button>
+        ${canResetPin() && t.username ? `<button class="btn small ghost" onclick="resetPin('${esc(t.username)}')">Reset PIN</button>` : ''}
       </div>
     </div>`).join('');
 }
@@ -1775,6 +1794,7 @@ async function renderWardenList(){
         <button class="btn small ghost" onclick="openWardenForm(${w.id})">Edit</button>
         <button class="btn small ${w.active==='active'?'warn':'ghost'}" onclick="toggleWardenActive(${w.id},'${w.active}')">${w.active==='active'?'Deactivate':'Reactivate'}</button>
         <button class="btn small danger" onclick="deleteWarden(${w.id})">Delete</button>
+        ${canResetPin() && w.username ? `<button class="btn small ghost" onclick="resetPin('${esc(w.username)}')">Reset PIN</button>` : ''}
       </div>
     </div>`).join('');
 }
@@ -1869,6 +1889,7 @@ async function renderStudentList(){
       <div class="lr-actions">
         <button class="btn small ghost" onclick="openStudentForm(${s.id})">Edit</button>
         <button class="btn small ${s.active==='active'?'warn':'ghost'}" onclick="toggleStudentActive(${s.id},'${s.active}')">${s.active==='active'?'Deactivate':'Reactivate'}</button>
+        ${canResetPin() && s.username ? `<button class="btn small ghost" onclick="resetPin('${esc(s.username)}')">Reset PIN</button>` : ''}
       </div>
     </div>`).join('');
 }
@@ -1938,6 +1959,7 @@ function populateRecipientPicker(){
   const options = ['management', ...TECHNICIANS.map(t=>t.phone).filter(Boolean)];
   picker.innerHTML = options.map(o=>`<option value="${esc(o)}">${o==='management'?'Management':esc(o)}</option>`).join('');
   if(current) picker.value = current;
+  if(ME && ME.user && ME.user.roles && ME.user.roles.includes('management') && !ME.user.roles.includes('admin')) picker.value = 'management';
 }
 async function loadAdminNotifications(){
   await loadTechniciansData();
@@ -1949,12 +1971,17 @@ async function loadAdminNotifications(){
     wrap.innerHTML = `<div class="empty"><div class="glyph">&#9671;</div><b>No messages</b></div>`;
     return;
   }
-  wrap.innerHTML = list.map(n=>`
+  wrap.innerHTML = list.map(n=>{
+    const pinReq = /PIN reset requested for '([^']+)'/.exec(n.message || '');
+    const resetBtn = (canResetPin() && pinReq) ? `<button class="btn small ghost" onclick="resetPin('${esc(pinReq[1])}')">Reset PIN</button>` : '';
+    return `
     <div class="notif-item ${n.is_read==='unread'?'unread':''}">
       <div class="notif-dot"></div>
       <div style="flex:1"><div class="notif-msg">${esc(n.message)}</div><div class="notif-time">${timeAgo(n.created_at)}</div></div>
+      ${resetBtn}
       ${n.is_read==='unread' ? `<button class="btn small ghost" onclick="adminMarkRead(${n.id})">Mark read</button>` : ''}
-    </div>`).join('');
+    </div>`;
+  }).join('');
 }
 async function adminMarkRead(id){ await api(`/notifications/${id}/read`, { method:'PATCH' }); loadAdminNotifications(); }
 el('#recipientPicker').addEventListener('change', loadAdminNotifications);
@@ -1987,6 +2014,7 @@ async function renderStaffList(){
       <div class="lr-actions">
         <button class="btn small ghost" onclick="openStaffForm(${s.id})">Edit</button>
         <button class="btn small ${s.active==='active'?'danger':'ghost'}" onclick="toggleStaffActive(${s.id},'${s.active}')">${s.active==='active'?'Deactivate':'Activate'}</button>
+        ${canResetPin() && s.username ? `<button class="btn small ghost" onclick="resetPin('${esc(s.username)}')">Reset PIN</button>` : ''}
       </div>
     </div>`).join('');
 }

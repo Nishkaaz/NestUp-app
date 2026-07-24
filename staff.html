@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<title>Staff Portal</title>
+<title>NESTUP — Staff</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&family=IBM+Plex+Mono:wght@500;600&display=swap" rel="stylesheet">
 <style>
@@ -143,6 +143,7 @@
   <!-- ============ MAIN ============ -->
   <div id="mainView">
     <div class="hdr">
+      <div style="font-family:'Space Grotesk'; font-weight:700; font-size:15px; letter-spacing:3px; margin-bottom:8px;">NEST<span style="color:var(--accent)">UP</span></div>
       <div class="hdr-row">
         <div class="hdr-name" id="headerName"></div>
         <button class="icon-btn" id="langBtn">EN</button>
@@ -269,7 +270,7 @@ let refreshTimer = null;
 document.getElementById("switchBtn").textContent = "⎋";
 document.getElementById("switchBtn").addEventListener("click", async () => {
   await api("/auth/logout", { method: "POST" }).catch(() => {});
-  location.href = "/";
+  location.href = "/login";
 });
 document.getElementById("langBtn").addEventListener("click", () => {
   lang = lang === "en" ? "hi" : "en";
@@ -605,11 +606,11 @@ document.getElementById("refreshBtn").addEventListener("click", loadFeed);
   applyStaticLabels();
   try {
     const me = await api("/auth/me");
-    if (!me.staff) { location.href = "/"; return; }
+    if (!me.staff) { location.href = "/login"; return; }
     staff = me.staff;
     enterMain();
   } catch (e) {
-    location.href = "/";
+    location.href = "/login";
   }
 })();
 </script>

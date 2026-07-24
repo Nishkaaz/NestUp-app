@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Management Portal</title>
+<title>NESTUP — Management</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&family=IBM+Plex+Mono:wght@500;600&display=swap" rel="stylesheet">
 <style>
@@ -98,6 +98,7 @@
   <!-- MAIN -->
   <div id="mainView">
     <div class="hdr">
+      <div style="font-family:'Space Grotesk'; font-weight:700; font-size:15px; letter-spacing:3px; margin-right:14px;">NEST<span style="color:var(--accent)">UP</span></div>
       <div>
         <div class="hdr-name" id="headerName"></div>
         <div class="hdr-bldg" id="headerBldg"></div>
@@ -261,7 +262,7 @@ async function api(path, opts){ const res=await fetch(API+path,opts); const data
 /* ---------- session (unified login) ---------- */
 document.getElementById("switchBtn").addEventListener("click", async ()=>{
   await api("/auth/logout",{method:"POST"}).catch(()=>{});
-  location.href="/";
+  location.href="/login";
 });
 
 /* ---------- main ---------- */
@@ -515,7 +516,7 @@ async function loadEscalations(){
 (async function boot(){
   try{
     const me=await api("/auth/me");
-    if(!me.modules.includes("exceptions")){ location.href="/"; return; }
+    if(!me.modules.includes("exceptions")){ location.href="/login"; return; }
     user = me.staff
       ? { id: me.staff.id, name: me.user.name, organization_id: me.organization ? me.organization.id : null }
       : { id: me.user.id, name: me.user.name, organization_id: me.organization ? me.organization.id : null };
@@ -526,7 +527,7 @@ async function loadEscalations(){
       propertyId=props[0].id; propertyName=props[0].name;
     }
     enterMain();
-  }catch(e){ location.href="/"; }
+  }catch(e){ location.href="/login"; }
 })();
 </script>
 </body>

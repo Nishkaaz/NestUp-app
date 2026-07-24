@@ -326,7 +326,12 @@ def list_organizations(db: Session = Depends(get_db)):
     return db.query(Organization).all()
 
 @app.post("/properties")
-def create_property(prop: PropertyCreate, db: Session = Depends(get_db)):
+def create_property(prop: PropertyCreate, request: Request, db: Session = Depends(get_db)):
+    # Phase 8: buildings are admin-only. require_modules is defined later in this
+    # file, so the check runs inline (function bodies resolve names at call time).
+    user = get_session_user(request, db)
+    if not user or "admin" not in user_roles(user, db):
+        raise HTTPException(status_code=403, detail="Only admin can add buildings")
     db_prop = Property(**prop.dict())
     db.add(db_prop)
     db.commit()
@@ -1053,12 +1058,16 @@ def compute_modules(user: AppUser, db: Session) -> list:
         modules += ["my-complaints", "my-attendance"]
     if "technician" in roles:
         modules += ["ticket-inbox"]
-    if "staff" in roles:
+    if "staff" in roles and "management" not in roles:
+        # Phase 8: staff home is Today's Work + punch-in ONLY; management-duty
+        # staff get the management home instead (no floor-task tile)
         modules += ["my-tasks"]
     if "warden" in roles:
         modules += ["roll-call", "late-arrivals", "records"]
     if "management" in roles:
-        modules += ["exceptions"]
+        # Phase 8 role-final home: Problems, Task Responsibilities, Rooms & Beds,
+        # Notifications. "exceptions" stays for endpoint access but has no home tile.
+        modules += ["exceptions", "mg-problems", "mg-templates", "mg-rooms", "mg-notifications"]
     if "intern" in roles:
         # interns may create allotments and nothing else
         modules += ["allotment-create"]
@@ -1122,14 +1131,18 @@ def room_payload(room: Room, db: Session) -> dict:
 
 @app.get("/rooms")
 def list_rooms(property_id: int, db: Session = Depends(get_db),
-               user: AppUser = Depends(require_modules("admin", "allotment-create"))):
+               user: AppUser = Depends(require_modules("admin", "allotment-create", "exceptions"))):
     rooms = db.query(Room).filter(Room.property_id == property_id).order_by(Room.room_number).all()
     return [room_payload(r, db) for r in rooms]
 
 
 @app.post("/rooms")
 def create_room(room: RoomCreate, db: Session = Depends(get_db),
-                user: AppUser = Depends(require_modules("admin"))):
+                user: AppUser = Depends(require_modules("admin", "exceptions"))):
+    # Phase 8: management may add/edit rooms & beds in the org's buildings
+    room_prop = db.query(Property).filter(Property.id == room.property_id).first()
+    if not room_prop or room_prop.organization_id != user.organization_id:
+        raise HTTPException(status_code=400, detail="Building not found in your organization")
     dup = db.query(Room).filter(Room.property_id == room.property_id,
                                 Room.room_number == room.room_number).first()
     if dup:
@@ -1147,7 +1160,7 @@ def create_room(room: RoomCreate, db: Session = Depends(get_db),
 
 @app.patch("/rooms/{room_id}")
 def update_room(room_id: int, update: RoomUpdate, db: Session = Depends(get_db),
-                user: AppUser = Depends(require_modules("admin"))):
+                user: AppUser = Depends(require_modules("admin", "exceptions"))):
     room = db.query(Room).filter(Room.id == room_id).first()
     if not room:
         raise HTTPException(status_code=404, detail="Room not found")
@@ -1205,7 +1218,7 @@ def delete_room(room_id: int, db: Session = Depends(get_db),
 
 @app.patch("/beds/{bed_id}")
 def update_bed_status(bed_id: int, update: BedStatusUpdate, db: Session = Depends(get_db),
-                      user: AppUser = Depends(require_modules("admin"))):
+                      user: AppUser = Depends(require_modules("admin", "exceptions"))):
     bed = db.query(Bed).filter(Bed.id == bed_id).first()
     if not bed:
         raise HTTPException(status_code=404, detail="Bed not found")
@@ -1236,7 +1249,7 @@ def update_bed_status(bed_id: int, update: BedStatusUpdate, db: Session = Depend
 
 @app.post("/beds/{bed_id}/assign")
 def assign_bed(bed_id: int, data: BedAssign, db: Session = Depends(get_db),
-               user: AppUser = Depends(require_modules("admin"))):
+               user: AppUser = Depends(require_modules("admin", "exceptions"))):
     bed = db.query(Bed).filter(Bed.id == bed_id).first()
     if not bed:
         raise HTTPException(status_code=404, detail="Bed not found")
@@ -1259,7 +1272,7 @@ def assign_bed(bed_id: int, data: BedAssign, db: Session = Depends(get_db),
 
 @app.post("/beds/{bed_id}/vacate")
 def vacate_bed(bed_id: int, db: Session = Depends(get_db),
-               user: AppUser = Depends(require_modules("admin"))):
+               user: AppUser = Depends(require_modules("admin", "exceptions"))):
     bed = db.query(Bed).filter(Bed.id == bed_id).first()
     if not bed:
         raise HTTPException(status_code=404, detail="Bed not found")
@@ -1653,6 +1666,7 @@ def generate_receipt_pdf(receipt: Receipt, org_name: str, student_name: str,
         ops.append(f"BT /{'F2' if bold else 'F1'} {size} Tf {x} {y} Td ({_pdf_escape(s)}) Tj ET")
 
     text(60, 786, 18, org_name, bold=True)
+    text(470, 786, 14, "NESTUP", bold=True)
     text(60, 762, 13, "FEE RECEIPT", bold=True)
     ops.append("1 w 60 748 m 535 748 l S")
     y = 722
@@ -1672,6 +1686,7 @@ def generate_receipt_pdf(receipt: Receipt, org_name: str, student_name: str,
         y -= 20
     ops.append("0.5 w 60 90 m 535 90 l S")
     text(60, 72, 9, "This is a computer-generated receipt and does not require a signature.")
+    text(60, 58, 9, "Powered by NESTUP - hostel operations, simplified.")
     # cp1252 covers the em-dash used in labels; anything else degrades to '?'
     content_bytes = "\n".join(ops).encode("cp1252", errors="replace")
     objects = [
@@ -2270,7 +2285,7 @@ def list_staff(property_id: int | None = None, organization_id: int | None = Non
         query = query.filter(Staff.property_id == property_id)
     if organization_id is not None:
         query = query.filter(Staff.organization_id == organization_id)
-    return query.all()
+    return [person_payload(s, "staff_id", db) for s in query.all()]
 
 @app.get("/staff/{staff_id}")
 def get_staff(staff_id: int, db: Session = Depends(get_db), user: AppUser = Depends(require_user)):
@@ -2700,6 +2715,66 @@ def auth_me(user: AppUser = Depends(require_user), db: Session = Depends(get_db)
     return me_payload(user, db)
 
 
+# ---- Phase 8: forgot PIN + reset PIN ----
+
+class ForgotPinInput(BaseModel):
+    username: str
+    phone: str
+
+
+def _registered_phone(user: AppUser, db: Session) -> str | None:
+    """The phone the office has on record for this login (staff/tech/warden/allotment)."""
+    if user.staff_id:
+        s = db.query(Staff).filter(Staff.id == user.staff_id).first()
+        return s.phone if s else None
+    if user.technician_id:
+        t = db.query(Technician).filter(Technician.id == user.technician_id).first()
+        return t.phone if t else None
+    if user.warden_id:
+        w = db.query(Warden).filter(Warden.id == user.warden_id).first()
+        return w.phone if w else None
+    if user.allotment_id:
+        a = db.query(Allotment).filter(Allotment.id == user.allotment_id).first()
+        if a:
+            if a.student_phone:
+                return a.student_phone
+            form = json.loads(a.form_data) if a.form_data else {}
+            return form.get("student_mobile")
+    return None
+
+
+@app.post("/auth/forgot-pin")
+def forgot_pin(data: ForgotPinInput, db: Session = Depends(get_db)):
+    """Public: username + registered phone -> PIN-reset request notification to
+    admin AND management. Always answers the same way (no user enumeration)."""
+    user = db.query(AppUser).filter(AppUser.username == data.username.strip().lower()).first()
+    registered = _registered_phone(user, db) if user and user.active == "active" else None
+    digits = lambda p: "".join(ch for ch in (p or "") if ch.isdigit())
+    if registered and digits(registered) == digits(data.phone):
+        msg = (f"PIN reset requested for '{user.username}' ({user.name}). "
+               f"Verify their identity, then reset their PIN and share the new one offline.")
+        send_notification("admin", msg)
+        send_notification("management", msg)
+    return {"message": "If the details match our records, the office has been notified."}
+
+
+class ResetPinInput(BaseModel):
+    username: str
+
+
+@app.post("/users/reset-pin")
+def reset_pin(data: ResetPinInput, db: Session = Depends(get_db),
+              user: AppUser = Depends(require_modules("admin", "exceptions"))):
+    """Admin/management resets any person's PIN; the new temp PIN is shown once."""
+    target = db.query(AppUser).filter(AppUser.username == data.username.strip().lower()).first()
+    if not target:
+        raise HTTPException(status_code=404, detail="No login with that username")
+    pin = generate_pin()
+    target.pin_hash = hash_pin(pin)
+    db.commit()
+    return {"username": target.username, "pin": pin}
+
+
 # ---- page routes: the unified app serves every module view ----
 # page routes must always revalidate — a stale cached page can carry outdated
 # auth logic (a cached index.html once caused a 401 reload loop)
@@ -2707,14 +2782,33 @@ NO_CACHE = {"Cache-Control": "no-cache, must-revalidate"}
 
 
 @app.get("/")
-def page_index():
-    return FileResponse("index.html", headers=NO_CACHE)
+def page_landing():
+    return FileResponse("landing.html", headers=NO_CACHE)
+
+
+@app.get("/login")
+def page_login(request: Request, db: Session = Depends(get_db)):
+    if get_session_user(request, db):
+        return RedirectResponse("/home")
+    return FileResponse("login.html", headers=NO_CACHE)
+
+
+@app.get("/forgot-pin")
+def page_forgot_pin():
+    return FileResponse("forgot-pin.html", headers=NO_CACHE)
+
+
+@app.get("/home")
+def page_home(request: Request, db: Session = Depends(get_db)):
+    if not get_session_user(request, db):
+        return RedirectResponse("/login")
+    return FileResponse("home.html", headers=NO_CACHE)
 
 
 @app.get("/app/dashboard")
 def page_dashboard(request: Request, db: Session = Depends(get_db)):
     if not get_session_user(request, db):
-        return RedirectResponse("/")
+        return RedirectResponse("/login")
     return FileResponse("dashboard.html", headers=NO_CACHE)
 
 
@@ -2722,7 +2816,7 @@ def page_dashboard(request: Request, db: Session = Depends(get_db)):
 def page_staff(request: Request, db: Session = Depends(get_db)):
     user = get_session_user(request, db)
     if not user:
-        return RedirectResponse("/")
+        return RedirectResponse("/login")
     if "my-tasks" not in compute_modules(user, db):
         return PlainTextResponse("403 — you don't have access to this module", status_code=403)
     return FileResponse("staff.html", headers=NO_CACHE)
@@ -2732,7 +2826,7 @@ def page_staff(request: Request, db: Session = Depends(get_db)):
 def page_management(request: Request, db: Session = Depends(get_db)):
     user = get_session_user(request, db)
     if not user:
-        return RedirectResponse("/")
+        return RedirectResponse("/login")
     if "exceptions" not in compute_modules(user, db):
         return PlainTextResponse("403 — you don't have access to this module", status_code=403)
     return FileResponse("management.html", headers=NO_CACHE)
@@ -2742,7 +2836,7 @@ def page_management(request: Request, db: Session = Depends(get_db)):
 def page_admission(request: Request, db: Session = Depends(get_db)):
     user = get_session_user(request, db)
     if not user:
-        return RedirectResponse("/")
+        return RedirectResponse("/login")
     if not {"admission", "my-documents"} & set(compute_modules(user, db)):
         return PlainTextResponse("403 — you don't have access to this module", status_code=403)
     return FileResponse("admission.html", headers=NO_CACHE)
